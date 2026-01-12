@@ -1,0 +1,159 @@
+# InspoFlow Backend (Go)
+
+本仓库包含：
+
+- `db/schema.sql`：PostgreSQL 表结构（MVP 草案 + 字典注释）
+- `cmd/api`：Go 后端 API 服务骨架（分层结构已搭好，接口可逐步补全）
+
+## 本地启动（示例）
+
+1) 确保 PostgreSQL 已在宿主机运行（非 Docker 也可以）：
+
+要求：`DATABASE_URL` 指向可访问的 Postgres 实例。
+
+2) 初始化数据库（用 psql 执行 schema）：
+
+```bash
+psql "$DATABASE_URL" -f db/schema.sql
+```
+
+3) 启动 API：
+
+```bash
+cp .env.example .env
+go run ./cmd/api
+```
+
+或者：用 Docker 启动 API（连接宿主机 Postgres）：
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+可选（仅本地开发）：启动时自动执行 `db/schema.sql`
+
+```bash
+AUTO_MIGRATE=1 go run ./cmd/api
+```
+
+健康检查：
+
+- `GET http://localhost:8080/healthz`
+
+## REST API（MVP 已接入）
+
+- `POST /v1/auth/sms-codes`：请求短信验证码（MVP 暂未接入真实短信通道，仅落库验证码 hash）
+- `POST /v1/auth/tokens`：创建访问 token（支持 `grant_type=sms_code|password`）
+- `GET /v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
+- `PATCH /v1/users/me`：更新昵称/头像（头像用 `avatar_asset_id` 指向 `assets`）
+- `PUT /v1/users/me/password`：设置/修改密码（落库 `password_hash`）
+- `GET /v1/projects`：项目列表
+- `POST /v1/projects`：创建项目
+- `GET /v1/projects/{projectId}`：项目详情
+- `PATCH /v1/projects/{projectId}`：更新项目
+- `DELETE /v1/projects/{projectId}`：删除项目（软删除）
+
+## REST API（MVP TODO 占位）
+
+这些路由已在 `internal/httpapi/router.go` 预留，但当前会返回 `501 not implemented`：
+
+- 设定：`/v1/projects/{projectId}/settings`
+- 剧集/分镜：`/v1/projects/{projectId}/episodes` 及其子资源
+- 导出：`/v1/projects/{projectId}/export-jobs`
+
+## 文件作用清单
+
+- `/.env.example`：本地开发环境变量模板（HTTP 地址、`DATABASE_URL`、JWT 配置、`AUTO_MIGRATE`）。
+- `/.gitignore`：忽略本地敏感/缓存/构建产物（如 `.env`、`.cache/`）。
+- `/docker-compose.yml`：API 容器编排（构建 `Dockerfile`，端口映射，环境变量；用于“Go 在 Docker、Postgres 在宿主机”的模式）。
+- `/go.mod`：Go module 与依赖声明（pgx、jwt、bcrypt 等）。
+- `/go.sum`：Go 依赖校验/锁定（`go mod tidy` 生成）。
+
+- `/db/schema.sql`：PostgreSQL 建表脚本（含枚举、表、索引、全文检索列、以及 `COMMENT ON` 数据字典注释）。
+- `/db/README.md`：数据库设计说明（设计要点、待确认点、查看字段注释的方法）。
+
+- `/cmd/api/main.go`：API 服务进程入口（启动 server、监听端口、优雅退出）。
+
+- `/internal/app/server.go`：应用装配层（读取配置、连接 DB、可选执行 schema、初始化 repo/service/router，创建 `http.Server`）。
+
+- `/internal/config/config.go`：配置结构体 + 从环境变量读取配置。
+- `/internal/config/dotenv.go`：极简 `.env` 加载器（开发用，避免额外依赖）。
+
+- `/internal/db/postgres.go`：Postgres 连接池初始化（pgxpool）；`AUTO_MIGRATE` 时读取并执行 `db/schema.sql`。
+
+- `/internal/auth/jwt.go`：JWT 签发与解析（`Issue`/`Parse`，Claim 带 `uid`）。
+
+- `/internal/httpapi/router.go`：HTTP 路由注册（已实现的 REST 资源 + 未来资源占位，基于 Go 1.22 `ServeMux` 路由写法）。
+- `/internal/httpapi/middleware/auth.go`：鉴权中间件（解析 `Authorization: Bearer ...`，把 `user_id` 写入 context）。
+- `/internal/httpapi/response/response.go`：统一 JSON 响应封装（`{data:...}` / `{error:{code,message}}`），提供 `OK/Created/Err`。
+
+- `/internal/httpapi/handlers/health.go`：健康检查 `GET /healthz`。
+- `/internal/httpapi/handlers/not_implemented.go`：占位 handler（统一返回 `501 not implemented`）。
+- `/internal/httpapi/handlers/auth.go`：认证相关 handler（创建短信验证码资源、创建 token 资源：sms_code/password 两种 grant）。
+- `/internal/httpapi/handlers/users.go`：用户资源 handler（`/v1/users/me` 获取/更新资料、设置密码）。
+- `/internal/httpapi/handlers/projects.go`：项目资源 handler（`/v1/projects` 列表/创建，`/v1/projects/{id}` 查询/更新/软删）。
+
+- `/internal/service/services.go`：Service 聚合与依赖注入（组装 `svcs.Auth / svcs.Users / svcs.Projects`）。
+- `/internal/service/auth.go`：认证业务逻辑（短信码、JWT、密码登录校验；定义 `UserRepo/SMSCodeRepo` 接口）。
+- `/internal/service/users.go`：用户业务逻辑（获取资料、更新昵称/头像、设置密码并生成 bcrypt hash）。
+- `/internal/service/projects.go`：项目业务逻辑（创建/查询/更新/软删，含基础校验如名称<=30）。
+
+- `/internal/repo/postgres/postgres.go`：Postgres repo 组装器（把 `pgxpool` 注入各 repo，实现 `service.Repos`）。
+- `/internal/repo/postgres/users.go`：`users` 表相关 SQL（按手机号 upsert、按 ID 查询、更新资料、设置密码 hash、按手机号取密码 hash）。
+- `/internal/repo/postgres/sms_codes.go`：`auth_sms_codes` 表相关 SQL（创建验证码记录、校验并原子消费）。
+- `/internal/repo/postgres/projects.go`：`projects` 表相关 SQL（列表、创建、按 ID+owner 查询、PATCH 更新、软删除）。
+
+## 生产环境 Docker 部署（Go 在 Docker，Postgres 不在 Docker）
+
+目标：Go API 用 Docker 启动，但连接“宿主机上安装/运行的 PostgreSQL”（同一台机器的本地 DB，不跑在容器里）。
+
+### 前提条件（宿主机 Postgres）
+
+容器访问宿主机 Postgres 的前提是：宿主机上的 PostgreSQL **允许 TCP 连接**，并且监听的地址容器能访问到。
+
+最常见需要确认的两点：
+
+1) `postgresql.conf`：
+   - `listen_addresses` 至少要包含宿主机网卡地址（开发常用 `'*'`）
+2) `pg_hba.conf`：
+   - 允许来自 Docker 网段/宿主机网关的连接（按需加一条 `host ...` 规则）
+
+如果你的 Postgres 只监听 `127.0.0.1` 并且只允许本机连接，那么容器通常连不上（除非 Linux 下用 host network 模式，见下）。
+
+### 方式 A（推荐，跨平台）：使用 `host.docker.internal`
+
+本项目的 `docker-compose.yml` 已为 Linux 补了 `extra_hosts: host.docker.internal:host-gateway`（macOS/Windows Docker Desktop 默认支持该 hostname）。
+
+1) 准备环境变量（示例）：
+
+```bash
+export DATABASE_URL='postgres://inspoflow:inspoflow@host.docker.internal:5432/inspoflow?sslmode=disable'
+export JWT_SECRET='change-me-in-prod'
+```
+
+2) 启动 API 容器：
+
+```bash
+docker compose up -d --build
+```
+
+### 方式 B（Linux 专用）：host network
+
+如果你在 Linux 上，并且希望容器直接使用宿主机网络（这样可以用 `127.0.0.1` 访问宿主机 Postgres）：
+
+```bash
+docker run -d --name inspoflow-api \
+  --network host \
+  -e HTTP_ADDR=':8080' \
+  -e DATABASE_URL='postgres://inspoflow:inspoflow@127.0.0.1:5432/inspoflow?sslmode=disable' \
+  -e JWT_SECRET='change-me-in-prod' \
+  inspoflow:latest
+```
+
+注意：`--network host` 在 macOS/Windows Docker Desktop 上不可用/行为不同，所以只推荐 Linux。
+
+### 关于 `AUTO_MIGRATE`
+
+生产环境建议保持 `AUTO_MIGRATE=0`，用独立的迁移流程管理数据库变更。
+开发环境可以用 `AUTO_MIGRATE=1` 让服务启动时执行 `db/schema.sql`（见上文）。

@@ -1,0 +1,162 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"inspoflow/internal/httpapi/middleware"
+	"inspoflow/internal/httpapi/response"
+	"inspoflow/internal/service"
+)
+
+type ProjectService interface {
+	List(ctx context.Context, userID string) ([]service.Project, error)
+	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string) (service.Project, error)
+	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
+	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string) (service.Project, error)
+	Delete(ctx context.Context, userID string, projectID string) error
+}
+
+type ProjectHandler struct {
+	svc ProjectService
+}
+
+func NewProjectHandler(svc ProjectService) *ProjectHandler {
+	return &ProjectHandler{svc: svc}
+}
+
+type ProjectDTO struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AspectRatio string `json:"aspect_ratio"`
+	StyleCode   string `json:"style_code,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	items, err := h.svc.List(r.Context(), userID)
+	if err != nil {
+		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+	response.OK(w, mapProjects(items))
+}
+
+type CreateProjectRequest struct {
+	Name        string `json:"name"`
+	AspectRatio string `json:"aspect_ratio"`
+	StyleCode   string `json:"style_code"`
+}
+
+func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	var req CreateProjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	item, err := h.svc.Create(r.Context(), userID, req.Name, req.AspectRatio, req.StyleCode)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.Created(w, mapProject(item))
+}
+
+func (h *ProjectHandler) Get(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	item, err := h.svc.Get(r.Context(), userID, projectID)
+	if err != nil {
+		response.Err(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	response.OK(w, mapProject(item))
+}
+
+type UpdateProjectRequest struct {
+	Name        *string `json:"name,omitempty"`
+	AspectRatio *string `json:"aspect_ratio,omitempty"`
+	StyleCode   *string `json:"style_code,omitempty"`
+}
+
+func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	var req UpdateProjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	item, err := h.svc.Update(r.Context(), userID, projectID, req.Name, req.AspectRatio, req.StyleCode)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.OK(w, mapProject(item))
+}
+
+func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	if err := h.svc.Delete(r.Context(), userID, projectID); err != nil {
+		response.Err(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	response.OK(w, map[string]any{"ok": true})
+}
+
+func mapProjects(items []service.Project) []ProjectDTO {
+	out := make([]ProjectDTO, 0, len(items))
+	for _, p := range items {
+		out = append(out, mapProject(p))
+	}
+	return out
+}
+
+func mapProject(p service.Project) ProjectDTO {
+	return ProjectDTO{
+		ID:          p.ID,
+		Name:        p.Name,
+		AspectRatio: p.AspectRatio,
+		StyleCode:   p.StyleCode,
+		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
+	}
+}
