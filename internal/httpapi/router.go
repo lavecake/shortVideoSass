@@ -13,6 +13,9 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", handlers.Healthz)
+	mux.HandleFunc("GET /openapi.yaml", handlers.OpenAPIYAML)
+	mux.HandleFunc("GET /swagger", handlers.SwaggerUI)
+	mux.HandleFunc("GET /swagger/", handlers.SwaggerUI)
 
 	authHandler := handlers.NewAuthHandler(svcs.Auth)
 	userHandler := handlers.NewUserHandler(svcs.Users)

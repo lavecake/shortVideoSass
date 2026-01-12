@@ -1,0 +1,992 @@
+openapi: 3.0.3
+info:
+  title: InspoFlow API
+  version: 0.1.0
+  description: |
+    InspoFlow backend API (Go).
+
+    Notes:
+    - Most JSON responses use an envelope: `{ "data": ... }` or `{ "error": { "code": "...", "message": "..." } }`.
+    - Protected endpoints require `Authorization: Bearer <jwt>`.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Projects
+  - name: TODO
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Health check
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: ok
+
+  /v1/auth/sms-codes:
+    post:
+      tags: [Auth]
+      summary: Request SMS verification code
+      description: |
+        MVP behavior: generates a code server-side and stores the hash; actual SMS send integration is TODO.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestSMSCodeRequest"
+            examples:
+              cn:
+                value:
+                  phone: "13800138000"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /v1/auth/tokens:
+    post:
+      tags: [Auth]
+      summary: Create access token
+      description: |
+        Supports two grant types:
+        - `sms_code` (default): requires `phone` + `code`
+        - `password`: requires `phone` + `password`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTokenRequest"
+            examples:
+              sms_code:
+                value:
+                  grant_type: sms_code
+                  phone: "13800138000"
+                  code: "123456"
+              password:
+                value:
+                  grant_type: password
+                  phone: "13800138000"
+                  password: "my-strong-password"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /v1/users/me:
+    get:
+      tags: [Users]
+      summary: Get current user profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Users]
+      summary: Update current user profile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+            examples:
+              nickname:
+                value:
+                  nickname: "Alice"
+              avatar:
+                value:
+                  avatar_asset_id: "2a1f1d3d-5b6a-4c1f-9bf5-79b2f6a6c8c2"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/users/me/password:
+    put:
+      tags: [Users]
+      summary: Set or update password
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPasswordRequest"
+            examples:
+              default:
+                value:
+                  password: "change-me-1234"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/projects:
+    get:
+      tags: [Projects]
+      summary: List projects
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeProjects"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Projects]
+      summary: Create project
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+            examples:
+              default:
+                value:
+                  name: "My Project"
+                  aspect_ratio: "r9_16"
+                  style_code: "cinematic"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeProject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Get project
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeProject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Projects]
+      summary: Update project
+      description: At least one field must be provided.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+            examples:
+              rename:
+                value:
+                  name: "New Name"
+              aspect:
+                value:
+                  aspect_ratio: "r16_9"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeProject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Projects]
+      summary: Delete project (soft delete)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # Future REST resources (currently return 501 not implemented)
+  /v1/projects/{projectId}/source-files:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [TODO]
+      summary: List project source files (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Upload project source file (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/source-files/{sourceFileId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SourceFileId"
+    delete:
+      tags: [TODO]
+      summary: Delete project source file (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/parse-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [TODO]
+      summary: Create parse job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      tags: [TODO]
+      summary: List parse jobs (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/parse-jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [TODO]
+      summary: Get parse job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/settings:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [TODO]
+      summary: List settings (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Create setting (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/settings/{settingId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    get:
+      tags: [TODO]
+      summary: Get setting (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    patch:
+      tags: [TODO]
+      summary: Update setting (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [TODO]
+      summary: Delete setting (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/settings/{settingId}/images:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    get:
+      tags: [TODO]
+      summary: List setting images (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Create setting image (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/settings/{settingId}/image-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    post:
+      tags: [TODO]
+      summary: Create setting image generation job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/settings/{settingId}/selected-image:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    put:
+      tags: [TODO]
+      summary: Select setting image (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/episodes:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [TODO]
+      summary: List episodes (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Create episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/episodes/{episodeId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/EpisodeId"
+    get:
+      tags: [TODO]
+      summary: Get episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    patch:
+      tags: [TODO]
+      summary: Update episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [TODO]
+      summary: Delete episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/episodes/{episodeId}/shots:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/EpisodeId"
+    get:
+      tags: [TODO]
+      summary: List shots under an episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Create shot under an episode (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    get:
+      tags: [TODO]
+      summary: Get shot (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    patch:
+      tags: [TODO]
+      summary: Update shot (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [TODO]
+      summary: Delete shot (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/characters:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    put:
+      tags: [TODO]
+      summary: Set shot characters (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/items:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    put:
+      tags: [TODO]
+      summary: Set shot items (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/scene:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    put:
+      tags: [TODO]
+      summary: Set shot scene (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/image-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    post:
+      tags: [TODO]
+      summary: Create shot image generation job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/images:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    get:
+      tags: [TODO]
+      summary: List shot images (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [TODO]
+      summary: Upload shot image (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/video-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    post:
+      tags: [TODO]
+      summary: Create shot video generation job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/videos:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    get:
+      tags: [TODO]
+      summary: List shot videos (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/shots/{shotId}/adopted-video:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    put:
+      tags: [TODO]
+      summary: Adopt a video for shot (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/export-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [TODO]
+      summary: Create export job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      tags: [TODO]
+      summary: List export jobs (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/projects/{projectId}/export-jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [TODO]
+      summary: Get export job (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/models:
+    get:
+      tags: [TODO]
+      summary: List models (TODO)
+      security:
+        - bearerAuth: []
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Project UUID
+    SourceFileId:
+      name: sourceFileId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Source file UUID
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Job UUID
+    SettingId:
+      name: settingId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Setting UUID
+    EpisodeId:
+      name: episodeId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Episode UUID
+    ShotId:
+      name: shotId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Shot UUID
+
+  responses:
+    BadRequest:
+      description: Bad Request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            error:
+              code: bad_request
+              message: invalid json
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            error:
+              code: unauthorized
+              message: missing Authorization bearer token
+    NotFound:
+      description: Not Found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            error:
+              code: not_found
+              message: project not found
+    InternalError:
+      description: Internal Server Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            error:
+              code: internal_error
+              message: internal error
+    NotImplemented:
+      description: Not Implemented
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            error:
+              code: not_implemented
+              message: not implemented
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    EnvelopeError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/Error"
+
+    OkData:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+    EnvelopeOk:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/OkData"
+
+    RequestSMSCodeRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          description: Phone number (MVP normalizer assumes CN numbers; stored as E.164-ish string)
+
+    CreateTokenBySMSCodeRequest:
+      type: object
+      required: [phone, code]
+      properties:
+        grant_type:
+          type: string
+          enum: [sms_code]
+          default: sms_code
+        phone:
+          type: string
+        code:
+          type: string
+    CreateTokenByPasswordRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        grant_type:
+          type: string
+          enum: [password]
+        phone:
+          type: string
+        password:
+          type: string
+    CreateTokenRequest:
+      oneOf:
+        - $ref: "#/components/schemas/CreateTokenBySMSCodeRequest"
+        - $ref: "#/components/schemas/CreateTokenByPasswordRequest"
+      description: Token grant request
+
+    TokenData:
+      type: object
+      required: [token, user_id]
+      properties:
+        token:
+          type: string
+          description: JWT access token
+        user_id:
+          type: string
+          description: User UUID
+    EnvelopeToken:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/TokenData"
+
+    User:
+      type: object
+      required: [id, phone, created_at]
+      properties:
+        id:
+          type: string
+        phone:
+          type: string
+        nickname:
+          type: string
+          nullable: true
+        avatar_asset_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    EnvelopeUser:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/User"
+
+    UpdateMeRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          nullable: true
+        avatar_asset_id:
+          type: string
+          nullable: true
+
+    SetPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 8
+
+    ProjectAspectRatio:
+      type: string
+      enum: [r9_16, r16_9, r3_4, r4_3, r1_1]
+      default: r9_16
+    Project:
+      type: object
+      required: [id, name, aspect_ratio, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        aspect_ratio:
+          $ref: "#/components/schemas/ProjectAspectRatio"
+        style_code:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EnvelopeProject:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/Project"
+    EnvelopeProjects:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+
+    CreateProjectRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 30
+        aspect_ratio:
+          $ref: "#/components/schemas/ProjectAspectRatio"
+        style_code:
+          type: string
+          description: Optional style preset code
+    UpdateProjectRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 30
+        aspect_ratio:
+          $ref: "#/components/schemas/ProjectAspectRatio"
+        style_code:
+          type: string
