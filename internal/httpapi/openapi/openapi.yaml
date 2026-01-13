@@ -6,7 +6,10 @@ info:
     InspoFlow backend API (Go).
 
     Notes:
-    - Most JSON responses use an envelope: `{ "data": ... }` or `{ "error": { "code": "...", "message": "..." } }`.
+    - Most JSON responses use an envelope: `{ "code": 0, "message": "success", "data": ... }`.
+      - `code=0`: success (`data` contains payload)
+      - `code=1`: unauthenticated (`data` is null)
+      - `code=2`: error (`data` is null, `message` contains error details)
     - Protected endpoints require `Authorization: Bearer <jwt>`.
 servers:
   - url: http://localhost:8080
@@ -54,8 +57,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvelopeOk"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+        "200":
+          $ref: "#/components/responses/BusinessError"
 
   /v1/auth/tokens:
     post:
@@ -89,8 +92,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvelopeToken"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+        "200":
+          $ref: "#/components/responses/BusinessError"
 
   /v1/users/me:
     get:
@@ -104,11 +107,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeUser"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeUser"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
     patch:
       tags: [Users]
       summary: Update current user profile
@@ -133,9 +136,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeUser"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeUser"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -161,9 +164,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeOk"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -179,11 +182,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeProjects"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeProjects"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalError"
     post:
       tags: [Projects]
       summary: Create project
@@ -208,8 +211,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvelopeProject"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+        "200":
+          $ref: "#/components/responses/BusinessError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -227,13 +230,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeProject"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeProject"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
     patch:
       tags: [Projects]
       summary: Update project
@@ -259,13 +260,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeProject"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeProject"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
     delete:
       tags: [Projects]
       summary: Delete project (soft delete)
@@ -277,13 +276,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeOk"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
 
   # Future REST resources (currently return 501 not implemented)
   /v1/projects/{projectId}/source-files:
@@ -295,7 +292,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -303,7 +300,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/source-files/{sourceFileId}:
@@ -316,7 +313,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/parse-jobs:
@@ -328,7 +325,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     get:
       tags: [TODO]
@@ -336,7 +333,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/parse-jobs/{jobId}:
@@ -349,7 +346,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/settings:
@@ -361,7 +358,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -369,7 +366,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/settings/{settingId}:
@@ -382,7 +379,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     patch:
       tags: [TODO]
@@ -390,7 +387,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     delete:
       tags: [TODO]
@@ -398,7 +395,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/settings/{settingId}/images:
@@ -411,7 +408,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -419,7 +416,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/settings/{settingId}/image-jobs:
@@ -432,7 +429,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/settings/{settingId}/selected-image:
@@ -445,7 +442,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/episodes:
@@ -457,7 +454,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -465,7 +462,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/episodes/{episodeId}:
@@ -478,7 +475,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     patch:
       tags: [TODO]
@@ -486,7 +483,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     delete:
       tags: [TODO]
@@ -494,7 +491,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/episodes/{episodeId}/shots:
@@ -507,7 +504,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -515,7 +512,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}:
@@ -528,7 +525,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     patch:
       tags: [TODO]
@@ -536,7 +533,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     delete:
       tags: [TODO]
@@ -544,7 +541,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/characters:
@@ -557,7 +554,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/items:
@@ -570,7 +567,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/scene:
@@ -583,7 +580,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/image-jobs:
@@ -596,7 +593,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/images:
@@ -609,7 +606,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     post:
       tags: [TODO]
@@ -617,7 +614,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/video-jobs:
@@ -630,7 +627,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/videos:
@@ -643,7 +640,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/shots/{shotId}/adopted-video:
@@ -656,7 +653,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/export-jobs:
@@ -668,7 +665,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
     get:
       tags: [TODO]
@@ -676,7 +673,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/projects/{projectId}/export-jobs/{jobId}:
@@ -689,7 +686,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
   /v1/models:
@@ -699,7 +696,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        "501":
+        "200":
           $ref: "#/components/responses/NotImplemented"
 
 components:
@@ -754,6 +751,17 @@ components:
       description: Shot UUID
 
   responses:
+    BusinessError:
+      description: Business Error (HTTP 200, code=2)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            code: 2
+            message: invalid json
+            data: null
+
     BadRequest:
       description: Bad Request
       content:
@@ -761,9 +769,9 @@ components:
           schema:
             $ref: "#/components/schemas/EnvelopeError"
           example:
-            error:
-              code: bad_request
-              message: invalid json
+            code: 2
+            message: invalid json
+            data: null
     Unauthorized:
       description: Unauthorized
       content:
@@ -771,9 +779,9 @@ components:
           schema:
             $ref: "#/components/schemas/EnvelopeError"
           example:
-            error:
-              code: unauthorized
-              message: missing Authorization bearer token
+            code: 1
+            message: missing Authorization bearer token
+            data: null
     NotFound:
       description: Not Found
       content:
@@ -781,45 +789,45 @@ components:
           schema:
             $ref: "#/components/schemas/EnvelopeError"
           example:
-            error:
-              code: not_found
-              message: project not found
+            code: 2
+            message: project not found
+            data: null
     InternalError:
-      description: Internal Server Error
+      description: Internal Error (HTTP 200, code=2)
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/EnvelopeError"
           example:
-            error:
-              code: internal_error
-              message: internal error
+            code: 2
+            message: internal error
+            data: null
     NotImplemented:
-      description: Not Implemented
+      description: Not Implemented (HTTP 200, code=2)
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/EnvelopeError"
           example:
-            error:
-              code: not_implemented
-              message: not implemented
+            code: 2
+            message: not implemented
+            data: null
 
   schemas:
-    Error:
-      type: object
-      required: [code, message]
-      properties:
-        code:
-          type: string
-        message:
-          type: string
     EnvelopeError:
       type: object
-      required: [error]
+      required: [code, message, data]
       properties:
-        error:
-          $ref: "#/components/schemas/Error"
+        code:
+          type: integer
+          example: 2
+        message:
+          type: string
+          example: invalid json
+        data:
+          type: object
+          nullable: true
+          description: Always null on error responses
 
     OkData:
       type: object
@@ -829,8 +837,14 @@ components:
           type: boolean
     EnvelopeOk:
       type: object
-      required: [data]
+      required: [code, message, data]
       properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
         data:
           $ref: "#/components/schemas/OkData"
 
@@ -883,8 +897,14 @@ components:
           description: User UUID
     EnvelopeToken:
       type: object
-      required: [data]
+      required: [code, message, data]
       properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
         data:
           $ref: "#/components/schemas/TokenData"
 
@@ -907,8 +927,14 @@ components:
           format: date-time
     EnvelopeUser:
       type: object
-      required: [data]
+      required: [code, message, data]
       properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
         data:
           $ref: "#/components/schemas/User"
 
@@ -955,14 +981,26 @@ components:
           format: date-time
     EnvelopeProject:
       type: object
-      required: [data]
+      required: [code, message, data]
       properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
         data:
           $ref: "#/components/schemas/Project"
     EnvelopeProjects:
       type: object
-      required: [data]
+      required: [code, message, data]
       properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
         data:
           type: array
           items:

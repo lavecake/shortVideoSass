@@ -5,14 +5,16 @@ import (
 	"net/http"
 )
 
-type Error struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
+const (
+	CodeSuccess         = 0
+	CodeUnauthenticated = 1
+	CodeBusinessError   = 2
+)
 
 type Envelope[T any] struct {
-	Data  T      `json:"data,omitempty"`
-	Error *Error `json:"error,omitempty"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    T      `json:"data"`
 }
 
 func JSON(w http.ResponseWriter, status int, v any) {
@@ -22,14 +24,20 @@ func JSON(w http.ResponseWriter, status int, v any) {
 }
 
 func OK[T any](w http.ResponseWriter, data T) {
-	JSON(w, http.StatusOK, Envelope[T]{Data: data})
+	JSON(w, http.StatusOK, Envelope[T]{Code: CodeSuccess, Message: "success", Data: data})
 }
 
 func Created[T any](w http.ResponseWriter, data T) {
-	JSON(w, http.StatusCreated, Envelope[T]{Data: data})
+	JSON(w, http.StatusCreated, Envelope[T]{Code: CodeSuccess, Message: "success", Data: data})
 }
 
 func Err(w http.ResponseWriter, status int, code, message string) {
-	JSON(w, status, Envelope[any]{Error: &Error{Code: code, Message: message}})
+	appCode := CodeBusinessError
+	if status == http.StatusUnauthorized || code == "unauthorized" {
+		appCode = CodeUnauthenticated
+		JSON(w, http.StatusUnauthorized, Envelope[any]{Code: appCode, Message: message, Data: nil})
+		return
+	}
+	// All non-auth errors return HTTP 200; clients should rely on `code`.
+	JSON(w, http.StatusOK, Envelope[any]{Code: appCode, Message: message, Data: nil})
 }
-
