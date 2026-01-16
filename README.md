@@ -14,7 +14,11 @@
 2) 初始化数据库（用 psql 执行 schema）：
 
 ```bash
-psql "$DATABASE_URL" -f db/schema.sql
+# 推荐：用脚本（会自动读取 .env）
+bash scripts/init-db.sh --local
+
+# 或者：直接用 psql
+# psql "$DATABASE_URL" -f db/schema.sql
 ```
 
 3) 启动 API：
@@ -24,10 +28,20 @@ cp .env.example .env
 go run ./cmd/api
 ```
 
-或者：用 Docker 启动 API（连接宿主机 Postgres）：
+## Docker 启动（包含数据库）
+
+第一次启动时（当数据库卷是空的），Postgres 会自动执行 `db/schema.sql` 初始化表。
+如果你修改了 `db/schema.sql` 想重新执行，可运行：`bash scripts/init-db.sh --docker`。
+
+1) 准备环境变量：
 
 ```bash
 cp .env.example .env
+```
+
+2) 启动（同时启动 `db` + `api`）：
+
+```bash
 docker compose up -d --build
 ```
 
@@ -35,11 +49,19 @@ docker compose up -d --build
 
 ```bash
 AUTO_MIGRATE=1 go run ./cmd/api
+# 或者（Docker Compose）
+AUTO_MIGRATE=1 docker compose up -d --build
 ```
 
 健康检查：
 
-- `GET http://localhost:8080/healthz`
+- 本地 `go run`：`GET http://localhost:8080/healthz`
+- Docker Compose：`GET http://localhost:5001/healthz`
+
+API 文档（Swagger / OpenAPI）：
+
+- `GET http://localhost:8080/openapi.yaml`：OpenAPI 3.0 规范文件
+- `GET http://localhost:8080/swagger`：Swagger UI（前端资源使用 CDN；离线环境可把 `openapi.yaml` 导入 Swagger Editor/Insomnia/Postman）
 
 ## REST API（MVP 已接入）
 
@@ -86,7 +108,7 @@ AUTO_MIGRATE=1 go run ./cmd/api
 
 - `/internal/httpapi/router.go`：HTTP 路由注册（已实现的 REST 资源 + 未来资源占位，基于 Go 1.22 `ServeMux` 路由写法）。
 - `/internal/httpapi/middleware/auth.go`：鉴权中间件（解析 `Authorization: Bearer ...`，把 `user_id` 写入 context）。
-- `/internal/httpapi/response/response.go`：统一 JSON 响应封装（`{data:...}` / `{error:{code,message}}`），提供 `OK/Created/Err`。
+- `/internal/httpapi/response/response.go`：统一 JSON 响应封装（`{code,message,data}`；成功 `code=0`，未认证 `code=1`，失败 `code=2`；除未认证返回 401 外，其它失败 HTTP status 统一返回 200），提供 `OK/Created/Err`。
 
 - `/internal/httpapi/handlers/health.go`：健康检查 `GET /healthz`。
 - `/internal/httpapi/handlers/not_implemented.go`：占位 handler（统一返回 `501 not implemented`）。
