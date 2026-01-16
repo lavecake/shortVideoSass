@@ -84,6 +84,20 @@ API 文档（Swagger / OpenAPI）：
 - 剧集/分镜：`/v1/projects/{projectId}/episodes` 及其子资源
 - 导出：`/v1/projects/{projectId}/export-jobs`
 
+## 文件上传（外部服务）
+
+`/common/upload` 上传接口 **不在本仓库的 API 服务里**，由另一个服务提供。
+
+说明：
+- Swagger/OpenAPI 文档里可以把这个接口作为“外部服务接口”列出来，但如果你在 Swagger UI 里点 “Try it out”，浏览器可能会因为跨域（CORS）拦截请求；用 `curl` 则不受影响。
+
+调用方式（`multipart/form-data`，字段名为 `file`）：
+
+```bash
+curl --location 'http://101.33.220.56/common/upload' \
+  --form 'file=@"/Users/pengyao/Downloads/【InspoFlow】需求文档.docx"'
+```
+
 ## 文件作用清单
 
 - `/.env.example`：本地开发环境变量模板（HTTP 地址、`DATABASE_URL`、JWT 配置、`AUTO_MIGRATE`）。
