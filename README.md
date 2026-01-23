@@ -30,7 +30,7 @@ go run ./cmd/api
 
 ## 写入 models 表（模型列表配置）
 
-`models` 表用于给前端提供“可选模型列表”（`GET /v1/config`），也会被生成任务记录引用。
+`models` 表用于给前端提供“可选模型列表”（`GET /api/v1/config`），也会被生成任务记录引用。
 
 项目内提供了一个轻量的写入脚本（按 `provider+code` upsert）：
 
@@ -82,24 +82,24 @@ API 文档（Swagger / OpenAPI）：
 
 ## REST API（MVP 已接入）
 
-- `POST /v1/auth/sms-codes`：请求短信验证码（MVP 暂未接入真实短信通道，仅落库验证码 hash）
-- `POST /v1/auth/tokens`：创建访问 token（支持 `grant_type=sms_code|password`）
-- `GET /v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
-- `PATCH /v1/users/me`：更新昵称/头像（头像用 `avatar_asset_id` 指向 `assets`）
-- `PUT /v1/users/me/password`：设置/修改密码（落库 `password_hash`）
-- `GET /v1/projects`：项目列表（需要登录；返回当前用户创建的项目 + 当前用户作为团队成员参与的项目；传统分页：`?limit=20&offset=0`；）
-- `POST /v1/projects`：创建项目（可选传 `cover_url` 作为项目封面）
-- `GET /v1/projects/{projectId}`：项目详情
-- `PATCH /v1/projects/{projectId}`：更新项目
-- `DELETE /v1/projects/{projectId}`：删除项目（软删除）
+- `POST /api/v1/auth/sms-codes`：请求短信验证码（MVP 暂未接入真实短信通道，仅落库验证码 hash）
+- `POST /api/v1/auth/tokens`：创建访问 token（支持 `grant_type=sms_code|password`）
+- `GET /api/v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
+- `PATCH /api/v1/users/me`：更新昵称/头像（头像用 `avatar_asset_id` 指向 `assets`）
+- `PUT /api/v1/users/me/password`：设置/修改密码（落库 `password_hash`）
+- `GET /api/v1/projects`：项目列表（需要登录；返回当前用户创建的项目 + 当前用户作为团队成员参与的项目；传统分页：`?limit=20&offset=0`；）
+- `POST /api/v1/projects`：创建项目（可选传 `cover_url` 作为项目封面）
+- `GET /api/v1/projects/{projectId}`：项目详情
+- `PATCH /api/v1/projects/{projectId}`：更新项目
+- `DELETE /api/v1/projects/{projectId}`：删除项目（软删除）
 
 ## REST API（MVP TODO 占位）
 
 这些路由已在 `internal/httpapi/router.go` 预留，但当前会返回 `501 not implemented`：
 
-- 设定：`/v1/projects/{projectId}/settings`
-- 剧集/分镜：`/v1/projects/{projectId}/episodes` 及其子资源
-- 导出：`/v1/projects/{projectId}/export-jobs`
+- 设定：`/api/v1/projects/{projectId}/settings`
+- 剧集/分镜：`/api/v1/projects/{projectId}/episodes` 及其子资源
+- 导出：`/api/v1/projects/{projectId}/export-jobs`
 
 ## 文件上传（外部服务）
 
@@ -144,8 +144,8 @@ curl --location 'http://101.33.220.56/common/upload' \
 - `/internal/httpapi/handlers/health.go`：健康检查 `GET /healthz`。
 - `/internal/httpapi/handlers/not_implemented.go`：占位 handler（统一返回 `501 not implemented`）。
 - `/internal/httpapi/handlers/auth.go`：认证相关 handler（创建短信验证码资源、创建 token 资源：sms_code/password 两种 grant）。
-- `/internal/httpapi/handlers/users.go`：用户资源 handler（`/v1/users/me` 获取/更新资料、设置密码）。
-- `/internal/httpapi/handlers/projects.go`：项目资源 handler（`/v1/projects` 列表/创建，`/v1/projects/{id}` 查询/更新/软删）。
+- `/internal/httpapi/handlers/users.go`：用户资源 handler（`/api/v1/users/me` 获取/更新资料、设置密码）。
+- `/internal/httpapi/handlers/projects.go`：项目资源 handler（`/api/v1/projects` 列表/创建，`/api/v1/projects/{id}` 查询/更新/软删）。
 
 - `/internal/service/services.go`：Service 聚合与依赖注入（组装 `svcs.Auth / svcs.Users / svcs.Projects`）。
 - `/internal/service/auth.go`：认证业务逻辑（短信码、JWT、密码登录校验；定义 `UserRepo/SMSCodeRepo` 接口）。
