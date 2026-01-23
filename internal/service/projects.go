@@ -47,7 +47,7 @@ func (s *ProjectService) Create(ctx context.Context, userID, name, aspectRatio, 
 
 	aspect := strings.TrimSpace(aspectRatio)
 	if aspect == "" {
-		aspect = "r9_16"
+		aspect = ProjectAspectRatioDefault
 	}
 
 	return s.repo.Create(ctx, userID, name, aspect, styleCode)

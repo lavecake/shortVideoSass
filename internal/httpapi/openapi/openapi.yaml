@@ -15,6 +15,7 @@ servers:
   - url: http://localhost:8080
 tags:
   - name: Health
+  - name: Config
   - name: Auth
   - name: Users
   - name: Projects
@@ -67,6 +68,20 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+
+  /v1/config:
+    get:
+      tags: [Config]
+      summary: Get client configuration
+      description: |
+        Returns option lists for building UI (aspect ratios, style presets, etc.).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeV1Config"
 
   /v1/auth/sms-codes:
     post:
@@ -990,6 +1005,84 @@ components:
           type: string
           minLength: 8
 
+    ConfigOption:
+      type: object
+      required: [code, label]
+      properties:
+        code:
+          type: string
+        label:
+          type: string
+    ModelType:
+      type: string
+      enum: [image, video]
+    Model:
+      type: object
+      required: [id, type, provider, code, display_name, is_active, created_at]
+      properties:
+        id:
+          type: string
+        type:
+          $ref: "#/components/schemas/ModelType"
+        provider:
+          type: string
+        code:
+          type: string
+        display_name:
+          type: string
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    V1Config:
+      type: object
+      required: [project_aspect_ratios, project_styles, models]
+      properties:
+        project_aspect_ratios:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConfigOption"
+        project_styles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConfigOption"
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/Model"
+      example:
+        project_aspect_ratios:
+          - code: r9_16
+            label: "9:16"
+          - code: r16_9
+            label: "16:9"
+        project_styles:
+          - code: anime_isekai
+            label: 日漫异世界风格
+          - code: fantasy_cartoon
+            label: 奇幻卡通风格
+        models:
+          - id: 11111111-1111-1111-1111-111111111111
+            type: image
+            provider: openai
+            code: gpt-image-1
+            display_name: GPT Image 1
+            is_active: true
+            created_at: "2026-01-01T00:00:00Z"
+    EnvelopeV1Config:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/V1Config"
+
     ProjectAspectRatio:
       type: string
       enum: [r9_16, r16_9, r3_4, r4_3, r1_1]
@@ -1051,7 +1144,7 @@ components:
           $ref: "#/components/schemas/ProjectAspectRatio"
         style_code:
           type: string
-          description: Optional style preset code
+          description: Optional style preset code (see GET /v1/config)
     UpdateProjectRequest:
       type: object
       properties:

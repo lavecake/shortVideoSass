@@ -20,6 +20,9 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	authHandler := handlers.NewAuthHandler(svcs.Auth)
 	userHandler := handlers.NewUserHandler(svcs.Users)
 	projectHandler := handlers.NewProjectHandler(svcs.Projects)
+	configHandler := handlers.NewConfigHandler(svcs.Models)
+
+	mux.HandleFunc("GET /v1/config", configHandler.V1Config)
 
 	// Auth (public)
 	// POST /v1/auth/sms-codes: request a verification code (SMS send integration is TODO).

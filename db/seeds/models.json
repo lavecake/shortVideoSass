@@ -1,0 +1,37 @@
+[
+  {
+    "type": "image",
+    "provider": "openai",
+    "code": "gpt-image-1",
+    "display_name": "OpenAI GPT-Image-1",
+    "is_active": true
+  },
+  {
+    "type": "image",
+    "provider": "jimeng",
+    "code": "jimeng-2.0",
+    "display_name": "即梦 2.0",
+    "is_active": true
+  },
+  {
+    "type": "image",
+    "provider": "jimeng",
+    "code": "jimeng-2.1",
+    "display_name": "即梦 2.1",
+    "is_active": true
+  },
+  {
+    "type": "image",
+    "provider": "deepseek",
+    "code": "deepseek-chat",
+    "display_name": "DeepSeek Chat（文本模型占位）",
+    "is_active": false
+  },
+  {
+    "type": "image",
+    "provider": "deepseek",
+    "code": "deepseek-reasoner",
+    "display_name": "DeepSeek Reasoner（文本模型占位）",
+    "is_active": false
+  }
+]

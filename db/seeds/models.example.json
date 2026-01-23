@@ -1,0 +1,17 @@
+[
+  {
+    "type": "image",
+    "provider": "openai",
+    "code": "gpt-image-1",
+    "display_name": "OpenAI GPT-Image-1",
+    "is_active": true
+  },
+  {
+    "type": "video",
+    "provider": "openai",
+    "code": "sora",
+    "display_name": "OpenAI Sora (disabled example)",
+    "is_active": false
+  }
+]
+

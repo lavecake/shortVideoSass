@@ -28,6 +28,23 @@ cp .env.example .env
 go run ./cmd/api
 ```
 
+## 写入 models 表（模型列表配置）
+
+`models` 表用于给前端提供“可选模型列表”（`GET /v1/config`），也会被生成任务记录引用。
+
+项目内提供了一个轻量的写入脚本（按 `provider+code` upsert）：
+
+```bash
+# 先准备数据库连接（会自动读取 .env 里的 DATABASE_URL）
+cp .env.example .env
+
+# dry-run：只校验/打印，不写库
+bash scripts/seed-models.sh --file db/seeds/models.example.json --dry-run
+
+# 真正写入（默认使用 db/seeds/models.json）
+bash scripts/seed-models.sh --file db/seeds/models.json
+```
+
 ## Docker 启动（包含数据库）
 
 第一次启动时（当数据库卷是空的），Postgres 会自动执行 `db/schema.sql` 初始化表。
