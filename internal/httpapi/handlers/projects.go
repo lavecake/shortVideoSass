@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"inspoflow/internal/httpapi/middleware"
@@ -12,7 +14,7 @@ import (
 )
 
 type ProjectService interface {
-	List(ctx context.Context, userID string) ([]service.Project, error)
+	List(ctx context.Context, userID string, limit *int32, offset *int32) ([]service.Project, error)
 	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
 	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string) (service.Project, error)
@@ -42,7 +44,12 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
-	items, err := h.svc.List(r.Context(), userID)
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	items, err := h.svc.List(r.Context(), userID, limit, offset)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
 		return
@@ -159,4 +166,39 @@ func mapProject(p service.Project) ProjectDTO {
 		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
 	}
+}
+
+func parseLimitOffset(r *http.Request) (limit *int32, offset *int32, err error) {
+	const maxLimit = int64(20)
+
+	q := r.URL.Query()
+
+	if raw := q.Get("limit"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid limit")
+		}
+		if v <= 0 {
+			return nil, nil, fmt.Errorf("limit must be > 0")
+		}
+		if v > maxLimit {
+			return nil, nil, fmt.Errorf("limit must be <= %d", maxLimit)
+		}
+		limit32 := int32(v)
+		limit = &limit32
+	}
+
+	if raw := q.Get("offset"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid offset")
+		}
+		if v < 0 {
+			return nil, nil, fmt.Errorf("offset must be >= 0")
+		}
+		offset32 := int32(v)
+		offset = &offset32
+	}
+
+	return limit, offset, nil
 }

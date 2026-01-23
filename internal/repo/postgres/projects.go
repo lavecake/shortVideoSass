@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"inspoflow/internal/service"
@@ -15,16 +17,28 @@ type ProjectRepo struct {
 	pool *pgxpool.Pool
 }
 
-func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string) ([]service.Project, error) {
-	const q = `
+func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]service.Project, error) {
+	var sb strings.Builder
+	sb.WriteString(`
 SELECT id, name, aspect_ratio::text, coalesce(style_code, ''), created_at, updated_at
 FROM projects p
 JOIN project_members pm ON pm.project_id = p.id
 WHERE pm.user_id = $1
   AND p.deleted_at IS NULL
 ORDER BY p.updated_at DESC
-`
-	rows, err := r.pool.Query(ctx, q, ownerUserID)
+`)
+
+	args := []any{ownerUserID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
 		return nil, err
 	}

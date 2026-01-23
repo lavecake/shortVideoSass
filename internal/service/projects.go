@@ -17,7 +17,7 @@ type Project struct {
 }
 
 type ProjectRepo interface {
-	ListByOwner(ctx context.Context, ownerUserID string) ([]Project, error)
+	ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]Project, error)
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string) (Project, error)
 	GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (Project, bool, error)
 	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string) (Project, bool, error)
@@ -32,8 +32,8 @@ func NewProjectService(repo ProjectRepo) *ProjectService {
 	return &ProjectService{repo: repo}
 }
 
-func (s *ProjectService) List(ctx context.Context, userID string) ([]Project, error) {
-	return s.repo.ListByOwner(ctx, userID)
+func (s *ProjectService) List(ctx context.Context, userID string, limit *int32, offset *int32) ([]Project, error) {
+	return s.repo.ListByOwner(ctx, userID, limit, offset)
 }
 
 func (s *ProjectService) Create(ctx context.Context, userID, name, aspectRatio, styleCode string) (Project, error) {
