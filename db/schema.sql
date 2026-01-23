@@ -148,6 +148,34 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE INDEX IF NOT EXISTS projects_owner_updated_idx
   ON projects (owner_user_id, updated_at DESC);
 
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'project_member_role') THEN
+    CREATE TYPE project_member_role AS ENUM ('owner', 'editor', 'viewer');
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS project_members (
+  project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role project_member_role NOT NULL DEFAULT 'editor',
+  added_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS project_members_user_created_idx
+  ON project_members (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS project_members_project_role_idx
+  ON project_members (project_id, role);
+
+-- Bootstrap team membership for existing projects (idempotent).
+INSERT INTO project_members (project_id, user_id, role, added_by_user_id)
+SELECT p.id, p.owner_user_id, 'owner', p.owner_user_id
+FROM projects p
+ON CONFLICT (project_id, user_id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS project_source_files (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -398,6 +426,13 @@ COMMENT ON TYPE project_aspect_ratio IS '项目画面比例枚举：r9_16(9:16)�
 COMMENT ON TYPE asset_kind IS '素材类型枚举：封面/上传文件/设定图片/分镜图片/分镜视频/导出包等。';
 COMMENT ON TYPE setting_origin IS '设定来源：parsed解析生成、manual手动创建。';
 COMMENT ON TYPE image_source IS '图片来源：generated生成、uploaded上传、reference参考图。';
+COMMENT ON TYPE project_member_role IS '项目成员角色：owner所有者、editor可编辑、viewer只读。';
+
+COMMENT ON TABLE project_members IS '项目团队成员/协作权限表（一个项目可有多个成员）。';
+COMMENT ON COLUMN project_members.project_id IS '项目 ID。';
+COMMENT ON COLUMN project_members.user_id IS '成员用户 ID。';
+COMMENT ON COLUMN project_members.role IS '成员角色/权限等级。';
+COMMENT ON COLUMN project_members.added_by_user_id IS '添加该成员的操作者用户 ID（可为空）。';
 COMMENT ON TYPE shot_status IS '分镜制作状态：not_started未开始、in_progress制作中、done已完成。';
 COMMENT ON TYPE video_mode IS '视频生成模式：image_to_video单图生成视频、first_last_frame首尾帧生成视频、other预留模式。';
 COMMENT ON TYPE model_type IS '模型类型：image图片模型、video视频模型。';

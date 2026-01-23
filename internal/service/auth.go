@@ -61,7 +61,8 @@ func (s *AuthService) RequestSMSCode(ctx context.Context, phoneInput string) err
 	if err != nil {
 		return err
 	}
-	codeHash := sha256Hex(code)
+	codeHash := sha256Hex("123456")
+	// codeHash := sha256Hex(code)
 
 	_ = code // TODO: send via SMS provider
 

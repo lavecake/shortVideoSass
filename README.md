@@ -193,3 +193,21 @@ docker run -d --name inspoflow-api \
 
 生产环境建议保持 `AUTO_MIGRATE=0`，用独立的迁移流程管理数据库变更。
 开发环境可以用 `AUTO_MIGRATE=1` 让服务启动时执行 `db/schema.sql`（见上文）。
+
+### 数据库迁移（migrations）
+
+项目提供了一个轻量的 SQL 迁移脚本，适合在生产环境按版本逐个应用变更（而不是每次都跑整份 `db/schema.sql`）。
+
+- 迁移文件目录：`db/migrations/*.sql`（按文件名的字典序执行）
+- 执行脚本：`scripts/migrate-db.sh`
+- 迁移记录表：`schema_migrations(version text primary key, applied_at timestamptz)`
+
+示例：
+
+```bash
+# 本地 psql + DATABASE_URL
+bash scripts/migrate-db.sh --local
+
+# 使用 docker compose 里的 db 容器执行
+bash scripts/migrate-db.sh --docker
+```
