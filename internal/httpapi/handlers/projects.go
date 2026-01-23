@@ -17,10 +17,11 @@ type ProjectService interface {
 	List(ctx context.Context, userID string, limit *int32, offset *int32) ([]service.Project, error)
 	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
-	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string) (service.Project, error)
+	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (service.Project, error)
 	Delete(ctx context.Context, userID string, projectID string) error
 	ListTeamMembers(ctx context.Context, userID string, projectID string) ([]service.ProjectTeamMember, error)
 	AddTeamMember(ctx context.Context, userID string, projectID string, name string, phone string, remark *string) (service.ProjectTeamMember, error)
+	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
 }
 
 type ProjectHandler struct {
@@ -109,6 +110,7 @@ type UpdateProjectRequest struct {
 	Name        *string `json:"name,omitempty"`
 	AspectRatio *string `json:"aspect_ratio,omitempty"`
 	StyleCode   *string `json:"style_code,omitempty"`
+	CoverURL    *string `json:"cover_url,omitempty"`
 }
 
 func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +129,7 @@ func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	item, err := h.svc.Update(r.Context(), userID, projectID, req.Name, req.AspectRatio, req.StyleCode)
+	item, err := h.svc.Update(r.Context(), userID, projectID, req.Name, req.AspectRatio, req.StyleCode, req.CoverURL)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -223,6 +225,34 @@ func (h *ProjectHandler) AddTeamMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Created(w, mapProjectTeamMember(item))
+}
+
+func (h *ProjectHandler) DeleteTeamMember(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	memberUserID := r.PathValue("memberUserId")
+	if memberUserID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing memberUserId")
+		return
+	}
+
+	if err := h.svc.DeleteTeamMember(r.Context(), userID, projectID, memberUserID); err != nil {
+		if err.Error() == "project not found" || err.Error() == "member not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.OK(w, map[string]any{"ok": true})
 }
 
 func mapProjectTeamMember(m service.ProjectTeamMember) ProjectTeamMemberDTO {

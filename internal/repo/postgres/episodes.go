@@ -1,0 +1,81 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"inspoflow/internal/service"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type EpisodeRepo struct {
+	pool *pgxpool.Pool
+}
+
+func (r *EpisodeRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.Episode, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT e.id::text, e.episode_no, e.title, e.created_at
+FROM episodes e
+WHERE e.project_id = $1::uuid
+ORDER BY e.episode_no ASC, e.created_at ASC
+`)
+
+	args := []any{projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+
+	var out []service.Episode
+	for rows.Next() {
+		var e service.Episode
+		var createdAt time.Time
+		if err := rows.Scan(&e.ID, &e.EpisodeNo, &e.Title, &createdAt); err != nil {
+			return nil, true, err
+		}
+		e.CreatedAt = createdAt
+		out = append(out, e)
+	}
+
+	return out, true, rows.Err()
+}
+

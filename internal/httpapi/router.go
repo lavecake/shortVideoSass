@@ -22,6 +22,8 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	authHandler := handlers.NewAuthHandler(svcs.Auth)
 	userHandler := handlers.NewUserHandler(svcs.Users)
 	projectHandler := handlers.NewProjectHandler(svcs.Projects)
+	episodeHandler := handlers.NewEpisodeHandler(svcs.Episodes)
+	shotHandler := handlers.NewShotHandler(svcs.Shots)
 	configHandler := handlers.NewConfigHandler(svcs.Models)
 
 	mux.HandleFunc("GET "+apiV1Prefix+"/config", configHandler.V1Config)
@@ -45,6 +47,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Delete)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/team-members", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.ListTeamMembers)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/team-members", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.AddTeamMember)))
+	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.DeleteTeamMember)))
 
 	// Future REST resources (MVP TODO): align to db/schema.sql
 	// - Project uploads:      /api/v1/projects/{projectId}/source-files
@@ -69,14 +72,14 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/selected-image", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 
 	// - Episodes:             /api/v1/projects/{projectId}/episodes
-	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.List)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 
 	// - Shots:                nested under episodes for list/create; direct endpoint for detail/update.
-	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListByEpisode)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(handlers.NotImplemented)))

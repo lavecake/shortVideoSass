@@ -497,7 +497,7 @@ COMMENT ON COLUMN projects.owner_user_id IS '项目所属用户。';
 COMMENT ON COLUMN projects.name IS '项目名称（<=30 字）。';
 COMMENT ON COLUMN projects.cover_asset_id IS '封面图片素材ID（assets）。';
 COMMENT ON COLUMN projects.aspect_ratio IS '画面比例（9:16 等）。';
-COMMENT ON COLUMN projects.style_code IS '画面风格代码（文档写“待定”，先用 code 承接）。';
+COMMENT ON COLUMN projects.style_code IS '画面风格代码（先用 code 承接）。';
 COMMENT ON COLUMN projects.created_at IS '创建时间。';
 COMMENT ON COLUMN projects.updated_at IS '更新时间（应用侧维护）。';
 COMMENT ON COLUMN projects.deleted_at IS '软删除时间（不为空视为已删除）。';

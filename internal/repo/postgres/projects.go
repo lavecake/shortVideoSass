@@ -162,13 +162,55 @@ WHERE p.id = $2
 	return p, true, nil
 }
 
-func (r *ProjectRepo) Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string) (service.Project, bool, error) {
+func (r *ProjectRepo) Update(ctx context.Context, requesterUserID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (service.Project, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.Project{}, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var coverAssetID *string
+	if coverURL != nil {
+		const qGetProjectOwner = `
+SELECT p.owner_user_id::text
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+		var projectOwnerUserID string
+		if err := tx.QueryRow(ctx, qGetProjectOwner, requesterUserID, projectID).Scan(&projectOwnerUserID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.Project{}, false, nil
+			}
+			return service.Project{}, false, err
+		}
+
+		id, err := getOrCreateProjectCoverAssetID(ctx, tx, projectOwnerUserID, *coverURL)
+		if err != nil {
+			return service.Project{}, false, err
+		}
+		coverAssetID = &id
+	}
+
 	const q = `
 UPDATE projects p
 SET
   name = COALESCE($3::text, name),
   aspect_ratio = COALESCE($4::project_aspect_ratio, aspect_ratio),
   style_code = CASE WHEN $5::text IS NULL THEN style_code ELSE NULLIF($5::text, '') END,
+  cover_asset_id = COALESCE($6::uuid, cover_asset_id),
   updated_at = now()
 WHERE p.id = $2
   AND p.deleted_at IS NULL
@@ -193,13 +235,16 @@ RETURNING
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
-	err := r.pool.QueryRow(ctx, q, ownerUserID, projectID, name, aspectRatio, styleCode).Scan(
+	err = tx.QueryRow(ctx, q, requesterUserID, projectID, name, aspectRatio, styleCode, coverAssetID).Scan(
 		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Project{}, false, nil
 		}
+		return service.Project{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return service.Project{}, false, err
 	}
 	p.CreatedAt = createdAt
@@ -395,4 +440,73 @@ RETURNING role::text, coalesce(name, ''), coalesce(remark, ''), created_at
 		return service.ProjectTeamMember{}, true, err
 	}
 	return m, true, nil
+}
+
+func (r *ProjectRepo) DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qCheckOwner = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role = 'owner'::project_member_role
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		return false, false, err
+	}
+
+	const qGetRole = `
+SELECT pm.role::text
+FROM project_members pm
+WHERE pm.project_id = $1::uuid
+  AND pm.user_id = $2::uuid
+`
+	var role string
+	if err := tx.QueryRow(ctx, qGetRole, projectID, memberUserID).Scan(&role); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, nil
+		}
+		return true, false, err
+	}
+	if role == "owner" {
+		return true, false, errors.New("cannot remove owner")
+	}
+
+	const qDelete = `
+DELETE FROM project_members
+WHERE project_id = $1::uuid
+  AND user_id = $2::uuid
+`
+	tag, err := tx.Exec(ctx, qDelete, projectID, memberUserID)
+	if err != nil {
+		return true, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return true, false, nil
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, false, err
+	}
+	return true, true, nil
 }

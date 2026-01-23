@@ -10,6 +10,8 @@ type Repos struct {
 	Users    *UserRepo
 	SMSCodes *SMSCodeRepo
 	Projects *ProjectRepo
+	Episodes *EpisodeRepo
+	Shots    *ShotRepo
 	Models   *ModelRepo
 }
 
@@ -17,12 +19,16 @@ func New(pool *pgxpool.Pool) service.Repos {
 	users := &UserRepo{pool: pool}
 	smsCodes := &SMSCodeRepo{pool: pool}
 	projects := &ProjectRepo{pool: pool}
+	episodes := &EpisodeRepo{pool: pool}
+	shots := &ShotRepo{pool: pool}
 	models := &ModelRepo{pool: pool}
 
 	return service.Repos{
 		Users:    users,
 		SMSCodes: smsCodes,
 		Projects: projects,
+		Episodes: episodes,
+		Shots:    shots,
 		Models:   models,
 	}
 }

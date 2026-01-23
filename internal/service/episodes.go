@@ -1,0 +1,65 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+type Episode struct {
+	ID        string
+	EpisodeNo int32
+	Title     *string
+	CreatedAt time.Time
+}
+
+type EpisodeRepo interface {
+	ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]Episode, bool, error)
+}
+
+type EpisodeService struct {
+	repo EpisodeRepo
+}
+
+func NewEpisodeService(repo EpisodeRepo) *EpisodeService {
+	return &EpisodeService{repo: repo}
+}
+
+func (s *EpisodeService) List(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]Episode, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+	if offset != nil && *offset < 0 {
+		return nil, errors.New("offset must be >= 0")
+	}
+
+	items, ok, err := s.repo.ListByProject(ctx, userID, projectID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("project not found")
+	}
+
+	for i := range items {
+		if items[i].Title != nil {
+			t := strings.TrimSpace(*items[i].Title)
+			if t == "" {
+				items[i].Title = nil
+			} else {
+				items[i].Title = &t
+			}
+		}
+	}
+
+	return items, nil
+}
+

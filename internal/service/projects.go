@@ -31,10 +31,11 @@ type ProjectRepo interface {
 	ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]Project, error)
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (Project, error)
 	GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (Project, bool, error)
-	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string) (Project, bool, error)
+	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (Project, bool, error)
 	SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error)
 	ListTeamMembers(ctx context.Context, requesterUserID string, projectID string) ([]ProjectTeamMember, bool, error)
 	AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (ProjectTeamMember, bool, error)
+	DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error)
 }
 
 type ProjectService struct {
@@ -86,12 +87,12 @@ func (s *ProjectService) Get(ctx context.Context, userID string, projectID strin
 	return p, nil
 }
 
-func (s *ProjectService) Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string) (Project, error) {
+func (s *ProjectService) Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (Project, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return Project{}, errors.New("project_id is required")
 	}
-	if name == nil && aspectRatio == nil && styleCode == nil {
+	if name == nil && aspectRatio == nil && styleCode == nil && coverURL == nil {
 		return Project{}, errors.New("no fields to update")
 	}
 	if name != nil {
@@ -116,7 +117,21 @@ func (s *ProjectService) Update(ctx context.Context, userID string, projectID st
 		*styleCode = s
 	}
 
-	p, ok, err := s.repo.Update(ctx, userID, projectID, name, aspectRatio, styleCode)
+	if coverURL != nil {
+		v := strings.TrimSpace(*coverURL)
+		if v == "" {
+			return Project{}, errors.New("cover_url cannot be empty")
+		}
+		*coverURL = v
+
+		normalizedCoverURL, err := normalizeOptionalHTTPSURL(coverURL)
+		if err != nil {
+			return Project{}, err
+		}
+		coverURL = normalizedCoverURL
+	}
+
+	p, ok, err := s.repo.Update(ctx, userID, projectID, name, aspectRatio, styleCode, coverURL)
 	if err != nil {
 		return Project{}, err
 	}
@@ -216,4 +231,27 @@ func (s *ProjectService) AddTeamMember(ctx context.Context, userID string, proje
 		return ProjectTeamMember{}, errors.New("project not found")
 	}
 	return item, nil
+}
+
+func (s *ProjectService) DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	memberUserID = strings.TrimSpace(memberUserID)
+	if memberUserID == "" {
+		return errors.New("member_user_id is required")
+	}
+
+	ok, deleted, err := s.repo.DeleteTeamMember(ctx, userID, projectID, memberUserID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("project not found")
+	}
+	if !deleted {
+		return errors.New("member not found")
+	}
+	return nil
 }
