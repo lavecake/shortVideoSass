@@ -15,10 +15,12 @@ import (
 
 type ProjectService interface {
 	List(ctx context.Context, userID string, limit *int32, offset *int32) ([]service.Project, error)
-	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string) (service.Project, error)
+	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
 	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string) (service.Project, error)
 	Delete(ctx context.Context, userID string, projectID string) error
+	ListTeamMembers(ctx context.Context, userID string, projectID string) ([]service.ProjectTeamMember, error)
+	AddTeamMember(ctx context.Context, userID string, projectID string, name string, phone string, remark *string) (service.ProjectTeamMember, error)
 }
 
 type ProjectHandler struct {
@@ -30,12 +32,13 @@ func NewProjectHandler(svc ProjectService) *ProjectHandler {
 }
 
 type ProjectDTO struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	AspectRatio string `json:"aspect_ratio"`
-	StyleCode   string `json:"style_code,omitempty"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AspectRatio string  `json:"aspect_ratio"`
+	StyleCode   string  `json:"style_code,omitempty"`
+	CoverURL    *string `json:"cover_url,omitempty"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 }
 
 func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -58,9 +61,10 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 type CreateProjectRequest struct {
-	Name        string `json:"name"`
-	AspectRatio string `json:"aspect_ratio"`
-	StyleCode   string `json:"style_code"`
+	Name        string  `json:"name"`
+	AspectRatio string  `json:"aspect_ratio"`
+	StyleCode   string  `json:"style_code"`
+	CoverURL    *string `json:"cover_url,omitempty"`
 }
 
 func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +78,7 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	item, err := h.svc.Create(r.Context(), userID, req.Name, req.AspectRatio, req.StyleCode)
+	item, err := h.svc.Create(r.Context(), userID, req.Name, req.AspectRatio, req.StyleCode, req.CoverURL)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -149,6 +153,92 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	response.OK(w, map[string]any{"ok": true})
 }
 
+type ProjectTeamMemberDTO struct {
+	UserID    string `json:"user_id"`
+	Name      string `json:"name"`
+	Phone     string `json:"phone"`
+	Role      string `json:"role"`
+	Remark    string `json:"remark,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (h *ProjectHandler) ListTeamMembers(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	items, err := h.svc.ListTeamMembers(r.Context(), userID, projectID)
+	if err != nil {
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	out := make([]ProjectTeamMemberDTO, 0, len(items))
+	for _, m := range items {
+		out = append(out, mapProjectTeamMember(m))
+	}
+	response.OK(w, out)
+}
+
+type AddProjectTeamMemberRequest struct {
+	Name   string  `json:"name"`
+	Phone  string  `json:"phone"`
+	Remark *string `json:"remark,omitempty"`
+}
+
+func (h *ProjectHandler) AddTeamMember(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	var req AddProjectTeamMemberRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	item, err := h.svc.AddTeamMember(r.Context(), userID, projectID, req.Name, req.Phone, req.Remark)
+	if err != nil {
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.Created(w, mapProjectTeamMember(item))
+}
+
+func mapProjectTeamMember(m service.ProjectTeamMember) ProjectTeamMemberDTO {
+	dto := ProjectTeamMemberDTO{
+		UserID:    m.UserID,
+		Name:      m.Name,
+		Phone:     m.Phone,
+		Role:      m.Role,
+		CreatedAt: m.CreatedAt.Format(time.RFC3339),
+	}
+	if m.Remark != "" {
+		dto.Remark = m.Remark
+	}
+	return dto
+}
+
 func mapProjects(items []service.Project) []ProjectDTO {
 	out := make([]ProjectDTO, 0, len(items))
 	for _, p := range items {
@@ -163,6 +253,7 @@ func mapProject(p service.Project) ProjectDTO {
 		Name:        p.Name,
 		AspectRatio: p.AspectRatio,
 		StyleCode:   p.StyleCode,
+		CoverURL:    p.CoverURL,
 		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
 	}

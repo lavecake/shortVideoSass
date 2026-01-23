@@ -10,6 +10,7 @@ import (
 	"inspoflow/internal/service"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,11 +21,19 @@ type ProjectRepo struct {
 func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]service.Project, error) {
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT id, name, aspect_ratio::text, coalesce(style_code, ''), created_at, updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
 FROM projects p
-JOIN project_members pm ON pm.project_id = p.id
-WHERE pm.user_id = $1
-  AND p.deleted_at IS NULL
+LEFT JOIN assets a ON a.id = p.cover_asset_id
+WHERE p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
 ORDER BY p.updated_at DESC
 `)
 
@@ -48,7 +57,7 @@ ORDER BY p.updated_at DESC
 	for rows.Next() {
 		var p service.Project
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = createdAt
@@ -58,7 +67,7 @@ ORDER BY p.updated_at DESC
 	return out, rows.Err()
 }
 
-func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string) (service.Project, error) {
+func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return service.Project{}, err
@@ -67,22 +76,44 @@ func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name strin
 		_ = tx.Rollback(ctx)
 	}()
 
+	var coverAssetID *string
+	if coverURL != nil {
+		id, err := getOrCreateProjectCoverAssetID(ctx, tx, ownerUserID, *coverURL)
+		if err != nil {
+			return service.Project{}, err
+		}
+		coverAssetID = &id
+	}
+
 	const q = `
-INSERT INTO projects (owner_user_id, name, aspect_ratio, style_code)
-VALUES ($1, $2, $3::project_aspect_ratio, nullif($4, ''))
-RETURNING id, name, aspect_ratio::text, coalesce(style_code, ''), created_at, updated_at
+INSERT INTO projects (owner_user_id, name, cover_asset_id, aspect_ratio, style_code)
+VALUES ($1, $2, $3::uuid, $4::project_aspect_ratio, nullif($5, ''))
+RETURNING
+  id,
+  name,
+  aspect_ratio::text,
+  coalesce(style_code, ''),
+  (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
+  created_at,
+  updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
-	if err := tx.QueryRow(ctx, q, ownerUserID, name, aspectRatio, styleCode).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &createdAt, &updatedAt,
+	if err := tx.QueryRow(ctx, q, ownerUserID, name, coverAssetID, aspectRatio, styleCode).Scan(
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	); err != nil {
 		return service.Project{}, err
 	}
 
 	const qInitTeam = `
-INSERT INTO project_members (project_id, user_id, role, added_by_user_id)
-VALUES ($1, $2, 'owner'::project_member_role, $2)
+INSERT INTO project_members (project_id, user_id, role, added_by_user_id, name)
+VALUES (
+  $1,
+  $2,
+  'owner'::project_member_role,
+  $2,
+  (SELECT COALESCE(nullif(u.nickname, ''), u.phone_e164) FROM users u WHERE u.id = $2)
+)
 ON CONFLICT (project_id, user_id) DO NOTHING
 `
 	if _, err := tx.Exec(ctx, qInitTeam, p.ID, ownerUserID); err != nil {
@@ -100,17 +131,25 @@ ON CONFLICT (project_id, user_id) DO NOTHING
 
 func (r *ProjectRepo) GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (service.Project, bool, error) {
 	const q = `
-SELECT id, name, aspect_ratio::text, coalesce(style_code, ''), created_at, updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
 FROM projects p
-JOIN project_members pm ON pm.project_id = p.id
-WHERE pm.user_id = $1
-  AND p.id = $2
+LEFT JOIN assets a ON a.id = p.cover_asset_id
+WHERE p.id = $2
   AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx, q, ownerUserID, projectID).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -133,19 +172,29 @@ SET
   updated_at = now()
 WHERE p.id = $2
   AND p.deleted_at IS NULL
-  AND EXISTS (
-    SELECT 1
-    FROM project_members pm
-    WHERE pm.project_id = p.id
-      AND pm.user_id = $1
-      AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
   )
-RETURNING id, name, aspect_ratio::text, coalesce(style_code, ''), created_at, updated_at
+RETURNING
+  id,
+  name,
+  aspect_ratio::text,
+  coalesce(style_code, ''),
+  (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
+  created_at,
+  updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx, q, ownerUserID, projectID, name, aspectRatio, styleCode).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -164,12 +213,15 @@ UPDATE projects p
 SET deleted_at = now(), updated_at = now()
 WHERE p.id = $2
   AND p.deleted_at IS NULL
-  AND EXISTS (
-    SELECT 1
-    FROM project_members pm
-    WHERE pm.project_id = p.id
-      AND pm.user_id = $1
-      AND pm.role = 'owner'::project_member_role
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role = 'owner'::project_member_role
+    )
   )
 RETURNING p.id
 `
@@ -181,4 +233,166 @@ RETURNING p.id
 		return false, err
 	}
 	return true, nil
+}
+
+func getOrCreateProjectCoverAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, coverURL string) (string, error) {
+	const qGet = `
+SELECT id::text, kind::text
+FROM assets
+WHERE storage_key = $1
+`
+	var id string
+	var kind string
+	if err := tx.QueryRow(ctx, qGet, coverURL).Scan(&id, &kind); err == nil {
+		if kind != "project_cover" {
+			return "", fmt.Errorf("cover_url is already used by asset kind %q", kind)
+		}
+		return id, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	const qInsert = `
+INSERT INTO assets (owner_user_id, kind, storage_key, url)
+VALUES ($1::uuid, 'project_cover'::asset_kind, $2, $2)
+RETURNING id::text
+`
+	if err := tx.QueryRow(ctx, qInsert, ownerUserID, coverURL).Scan(&id); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if err := tx.QueryRow(ctx, qGet, coverURL).Scan(&id, &kind); err != nil {
+				return "", err
+			}
+			if kind != "project_cover" {
+				return "", fmt.Errorf("cover_url is already used by asset kind %q", kind)
+			}
+			return id, nil
+		}
+		return "", err
+	}
+	return id, nil
+}
+
+func (r *ProjectRepo) ListTeamMembers(ctx context.Context, requesterUserID string, projectID string) ([]service.ProjectTeamMember, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	const q = `
+SELECT
+  u.id::text,
+  u.phone_e164,
+  pm.role::text,
+  coalesce(pm.name, ''),
+  coalesce(pm.remark, ''),
+  pm.created_at
+FROM project_members pm
+JOIN users u ON u.id = pm.user_id
+WHERE pm.project_id = $1
+ORDER BY pm.created_at ASC
+`
+	rows, err := r.pool.Query(ctx, q, projectID)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+
+	var out []service.ProjectTeamMember
+	for rows.Next() {
+		var m service.ProjectTeamMember
+		var createdAt time.Time
+		if err := rows.Scan(&m.UserID, &m.Phone, &m.Role, &m.Name, &m.Remark, &createdAt); err != nil {
+			return nil, true, err
+		}
+		if strings.TrimSpace(m.Name) == "" {
+			m.Name = m.Phone
+		}
+		m.CreatedAt = createdAt
+		out = append(out, m)
+	}
+	return out, true, rows.Err()
+}
+
+func (r *ProjectRepo) AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (service.ProjectTeamMember, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ProjectTeamMember{}, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qCheckOwner = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role = 'owner'::project_member_role
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ProjectTeamMember{}, false, nil
+		}
+		return service.ProjectTeamMember{}, false, err
+	}
+
+	const qUpsertUser = `
+INSERT INTO users (phone_e164)
+VALUES ($1)
+ON CONFLICT (phone_e164) DO UPDATE SET phone_e164 = EXCLUDED.phone_e164
+RETURNING id::text, phone_e164
+`
+	var m service.ProjectTeamMember
+	if err := tx.QueryRow(ctx, qUpsertUser, phoneE164).Scan(&m.UserID, &m.Phone); err != nil {
+		return service.ProjectTeamMember{}, true, err
+	}
+
+	const qInsertMember = `
+INSERT INTO project_members (project_id, user_id, name, remark, added_by_user_id)
+VALUES ($1, $2, nullif($3::text, ''), nullif($4::text, ''), $5)
+ON CONFLICT (project_id, user_id) DO NOTHING
+RETURNING role::text, coalesce(name, ''), coalesce(remark, ''), created_at
+`
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qInsertMember, projectID, m.UserID, name, remark, requesterUserID).Scan(&m.Role, &m.Name, &m.Remark, &createdAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ProjectTeamMember{}, true, errors.New("member already exists")
+		}
+		return service.ProjectTeamMember{}, true, err
+	}
+	m.CreatedAt = createdAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ProjectTeamMember{}, true, err
+	}
+	return m, true, nil
 }

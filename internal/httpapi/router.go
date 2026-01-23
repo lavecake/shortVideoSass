@@ -41,6 +41,8 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("GET /v1/projects/{projectId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Get)))
 	mux.Handle("PATCH /v1/projects/{projectId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Patch)))
 	mux.Handle("DELETE /v1/projects/{projectId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Delete)))
+	mux.Handle("GET /v1/projects/{projectId}/team-members", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.ListTeamMembers)))
+	mux.Handle("POST /v1/projects/{projectId}/team-members", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.AddTeamMember)))
 
 	// Future REST resources (MVP TODO): align to db/schema.sql
 	// - Project uploads:      /v1/projects/{projectId}/source-files

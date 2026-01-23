@@ -223,6 +223,7 @@ paths:
     get:
       tags: [Projects]
       summary: List projects
+      description: Lists projects created by the current user, plus projects where the user is a team member.
       security:
         - bearerAuth: []
       parameters:
@@ -269,6 +270,12 @@ paths:
                   name: "My Project"
                   aspect_ratio: "r9_16"
                   style_code: "cinematic"
+              with_cover:
+                value:
+                  name: "My Project"
+                  aspect_ratio: "r9_16"
+                  style_code: "cinematic"
+                  cover_url: "https://if-dev-1318986665.cos.ap-guangzhou.myqcloud.com/inspoflow-inFvfbh48XQw.png"
       responses:
         "201":
           description: Created
@@ -344,6 +351,56 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/projects/{projectId}/team-members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: List project team members
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeProjectTeamMembers"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Projects]
+      summary: Add project team member
+      description: |
+        Adds a team member by phone number. Requires project owner permission.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProjectTeamMemberRequest"
+            examples:
+              default:
+                value:
+                  name: "Alice"
+                  phone: "13800138000"
+                  remark: "Producer"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeProjectTeamMember"
+        "200":
+          $ref: "#/components/responses/BusinessError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1116,6 +1173,9 @@ components:
         style_code:
           type: string
           nullable: true
+        cover_url:
+          type: string
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -1161,6 +1221,10 @@ components:
         style_code:
           type: string
           description: Optional style preset code (see GET /v1/config)
+        cover_url:
+          type: string
+          nullable: true
+          description: Optional cover image URL (from the external upload service). Stored internally as an asset reference.
     UpdateProjectRequest:
       type: object
       properties:
@@ -1171,3 +1235,69 @@ components:
           $ref: "#/components/schemas/ProjectAspectRatio"
         style_code:
           type: string
+
+    ProjectTeamMember:
+      type: object
+      required: [user_id, name, phone, role, created_at]
+      properties:
+        user_id:
+          type: string
+          description: User ID of the team member
+        name:
+          type: string
+          description: Member display name within this project
+        phone:
+          type: string
+          description: Phone number (stored as E.164-ish string)
+        role:
+          type: string
+          description: Project role (owner/editor/viewer)
+          enum: [owner, editor, viewer]
+        remark:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeProjectTeamMember:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ProjectTeamMember"
+
+    EnvelopeProjectTeamMembers:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectTeamMember"
+
+    AddProjectTeamMemberRequest:
+      type: object
+      required: [name, phone]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+        phone:
+          type: string
+          description: Phone number (MVP normalizer assumes CN numbers; stored as E.164-ish string)
+        remark:
+          type: string
+          nullable: true

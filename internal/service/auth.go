@@ -51,7 +51,7 @@ func (s *AuthService) CreateSMSCode(ctx context.Context, phone string) error {
 }
 
 func (s *AuthService) RequestSMSCode(ctx context.Context, phoneInput string) error {
-	phone := normalizeCNPhone(phoneInput)
+	phone := NormalizeCNPhone(phoneInput)
 	if phone == "" {
 		return errors.New("phone is required")
 	}
@@ -74,7 +74,7 @@ func (s *AuthService) CreateTokenBySMSCode(ctx context.Context, phone string, co
 }
 
 func (s *AuthService) VerifySMSCode(ctx context.Context, phoneInput string, code string) (token string, userID string, err error) {
-	phone := normalizeCNPhone(phoneInput)
+	phone := NormalizeCNPhone(phoneInput)
 	if phone == "" {
 		return "", "", errors.New("phone is required")
 	}
@@ -103,7 +103,7 @@ func (s *AuthService) VerifySMSCode(ctx context.Context, phoneInput string, code
 }
 
 func (s *AuthService) CreateTokenByPassword(ctx context.Context, phoneInput string, password string) (token string, userID string, err error) {
-	phone := normalizeCNPhone(phoneInput)
+	phone := NormalizeCNPhone(phoneInput)
 	if phone == "" {
 		return "", "", errors.New("phone is required")
 	}
@@ -131,22 +131,6 @@ func (s *AuthService) CreateTokenByPassword(ctx context.Context, phoneInput stri
 		return "", "", err
 	}
 	return token, uid, nil
-}
-
-func normalizeCNPhone(input string) string {
-	// Minimal: assume input is already a China number without spaces; store as +86xxxx.
-	// Replace with a proper E.164 normalizer when integrating SMS provider.
-	s := strings.TrimSpace(input)
-	if s == "" {
-		return ""
-	}
-	if len(s) == 11 && s[0] == '1' {
-		return "+86" + s
-	}
-	if stringsHasPrefix(s, "+86") {
-		return s
-	}
-	return s
 }
 
 func randomDigits(n int) (string, error) {

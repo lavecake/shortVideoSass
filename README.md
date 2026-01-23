@@ -87,8 +87,8 @@ API 文档（Swagger / OpenAPI）：
 - `GET /v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
 - `PATCH /v1/users/me`：更新昵称/头像（头像用 `avatar_asset_id` 指向 `assets`）
 - `PUT /v1/users/me/password`：设置/修改密码（落库 `password_hash`）
-- `GET /v1/projects`：项目列表
-- `POST /v1/projects`：创建项目
+- `GET /v1/projects`：项目列表（需要登录；返回当前用户创建的项目 + 当前用户作为团队成员参与的项目；传统分页：`?limit=20&offset=0`；）
+- `POST /v1/projects`：创建项目（可选传 `cover_url` 作为项目封面）
 - `GET /v1/projects/{projectId}`：项目详情
 - `PATCH /v1/projects/{projectId}`：更新项目
 - `DELETE /v1/projects/{projectId}`：删除项目（软删除）
