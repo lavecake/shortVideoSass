@@ -12,6 +12,7 @@ type Repos struct {
 	Projects *ProjectRepo
 	Episodes *EpisodeRepo
 	Shots    *ShotRepo
+	Settings *SettingRepo
 	Models   *ModelRepo
 }
 
@@ -21,6 +22,7 @@ func New(pool *pgxpool.Pool) service.Repos {
 	projects := &ProjectRepo{pool: pool}
 	episodes := &EpisodeRepo{pool: pool}
 	shots := &ShotRepo{pool: pool}
+	settings := &SettingRepo{pool: pool}
 	models := &ModelRepo{pool: pool}
 
 	return service.Repos{
@@ -29,6 +31,7 @@ func New(pool *pgxpool.Pool) service.Repos {
 		Projects: projects,
 		Episodes: episodes,
 		Shots:    shots,
+		Settings: settings,
 		Models:   models,
 	}
 }

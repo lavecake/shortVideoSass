@@ -8,6 +8,7 @@ type Services struct {
 	Projects *ProjectService
 	Episodes *EpisodeService
 	Shots    *ShotService
+	Settings *SettingService
 	Models   *ModelService
 }
 
@@ -17,6 +18,7 @@ type Repos struct {
 	Projects ProjectRepo
 	Episodes EpisodeRepo
 	Shots    ShotRepo
+	Settings SettingRepo
 	Models   ModelRepo
 }
 
@@ -27,6 +29,7 @@ func New(repos Repos, jwtSigner *auth.JWTSigner) *Services {
 		Projects: NewProjectService(repos.Projects),
 		Episodes: NewEpisodeService(repos.Episodes),
 		Shots:    NewShotService(repos.Shots),
+		Settings: NewSettingService(repos.Settings),
 		Models:   NewModelService(repos.Models),
 	}
 }

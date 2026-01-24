@@ -501,13 +501,49 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
     get:
-      tags: [TODO]
-      summary: List settings (TODO)
+      tags: [Projects]
+      summary: List settings
       security:
         - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: Filter by setting type.
+          schema:
+            type: string
+            enum: [character, scene, item]
+        - name: images
+          in: query
+          required: false
+          description: Include images data (`selected` returns selected only; `all` includes `images` array per setting).
+          schema:
+            type: string
+            enum: [selected, all]
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettings"
+                  - $ref: "#/components/schemas/EnvelopeError"
     post:
       tags: [TODO]
       summary: Create setting (TODO)
@@ -516,6 +552,174 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/projects/{projectId}/characters:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: List characters
+      description: Alias of `/settings?type=character`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: images
+          in: query
+          required: false
+          description: Include images data (`selected` returns selected only; `all` includes `images` array per setting).
+          schema:
+            type: string
+            enum: [selected, all]
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettings"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/characters/{settingId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    delete:
+      tags: [Projects]
+      summary: Delete character
+      description: Soft delete a character setting (alias of `DELETE /settings/{settingId}` with type check).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
+  /api/v1/projects/{projectId}/scenes:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: List scenes
+      description: Alias of `/settings?type=scene`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: images
+          in: query
+          required: false
+          description: Include images data (`selected` returns selected only; `all` includes `images` array per setting).
+          schema:
+            type: string
+            enum: [selected, all]
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettings"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/scenes/{settingId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    delete:
+      tags: [Projects]
+      summary: Delete scene
+      description: Soft delete a scene setting (alias of `DELETE /settings/{settingId}` with type check).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
+  /api/v1/projects/{projectId}/items:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: List items
+      description: Alias of `/settings?type=item`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: images
+          in: query
+          required: false
+          description: Include images data (`selected` returns selected only; `all` includes `images` array per setting).
+          schema:
+            type: string
+            enum: [selected, all]
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettings"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/items/{settingId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    delete:
+      tags: [Projects]
+      summary: Delete item
+      description: Soft delete an item setting (alias of `DELETE /settings/{settingId}` with type check).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
 
   /api/v1/projects/{projectId}/settings/{settingId}:
     parameters:
@@ -538,13 +742,14 @@ paths:
         "200":
           $ref: "#/components/responses/NotImplemented"
     delete:
-      tags: [TODO]
-      summary: Delete setting (TODO)
+      tags: [Projects]
+      summary: Delete setting
+      description: Soft delete a setting (character/scene/item).
       security:
         - bearerAuth: []
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          $ref: "#/components/responses/Ok"
 
   /api/v1/projects/{projectId}/settings/{settingId}/images:
     parameters:
@@ -585,13 +790,25 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SettingId"
     put:
-      tags: [TODO]
-      summary: Select setting image (TODO)
+      tags: [Projects]
+      summary: Select setting image
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SelectSettingImageRequest"
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingImage"
+                  - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/episodes:
     parameters:
@@ -712,13 +929,19 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     get:
-      tags: [TODO]
-      summary: Get shot (TODO)
+      tags: [Shots]
+      summary: Get shot detail (scene/characters/items/models)
       security:
         - bearerAuth: []
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotDetail"
+                  - $ref: "#/components/schemas/EnvelopeError"
     patch:
       tags: [TODO]
       summary: Update shot (TODO)
@@ -793,13 +1016,35 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     get:
-      tags: [TODO]
-      summary: List shot images (TODO)
+      tags: [Shots]
+      summary: List shot images
       security:
         - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotImages"
+                  - $ref: "#/components/schemas/EnvelopeError"
     post:
       tags: [TODO]
       summary: Upload shot image (TODO)
@@ -808,6 +1053,26 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/projects/{projectId}/shots/{shotId}/images/{imageId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+      - $ref: "#/components/parameters/ShotImageId"
+    delete:
+      tags: [Shots]
+      summary: Delete shot image
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/shots/{shotId}/video-jobs:
     parameters:
@@ -827,26 +1092,60 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     get:
-      tags: [TODO]
-      summary: List shot videos (TODO)
+      tags: [Shots]
+      summary: List shot videos
       security:
         - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotVideos"
+                  - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/shots/{shotId}/adopted-video:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     put:
-      tags: [TODO]
-      summary: Adopt a video for shot (TODO)
+      tags: [Shots]
+      summary: Adopt a video for shot
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdoptShotVideoRequest"
       responses:
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotVideo"
+                  - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/export-jobs:
     parameters:
@@ -948,6 +1247,13 @@ components:
       schema:
         type: string
       description: Shot UUID
+    ShotImageId:
+      name: imageId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Shot image UUID
 
   responses:
     BusinessError:
@@ -1358,6 +1664,306 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Shot"
+
+    ShotDetailShot:
+      type: object
+      required: [id, episode_id, sort_index, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        episode_id:
+          type: string
+        sort_index:
+          type: integer
+          minimum: 1
+        shot_no:
+          type: integer
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          description: Shot status enum string.
+          example: not_started
+        scene_setting_id:
+          type: string
+          nullable: true
+        adopted_video_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Setting:
+      type: object
+      required: [id, type, name, origin, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [character, scene, item]
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        origin:
+          type: string
+          description: Setting origin enum string.
+          example: manual
+        generation_prompt:
+          type: string
+          nullable: true
+        preferred_model_id:
+          type: string
+          nullable: true
+        selected_image_id:
+          type: string
+          nullable: true
+        selected_image_asset_id:
+          type: string
+          nullable: true
+        selected_image_url:
+          type: string
+          nullable: true
+        images:
+          type: array
+          description: Present when `images=all`.
+          items:
+            $ref: "#/components/schemas/SettingImage"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SettingWithModel:
+      type: object
+      required: [id, type, name, origin, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [character, scene, item]
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        origin:
+          type: string
+          description: Setting origin enum string.
+          example: manual
+        generation_prompt:
+          type: string
+          nullable: true
+        preferred_model_id:
+          type: string
+          nullable: true
+        preferred_model:
+          allOf:
+            - $ref: "#/components/schemas/Model"
+          nullable: true
+        selected_image_id:
+          type: string
+          nullable: true
+        selected_image_asset_id:
+          type: string
+          nullable: true
+        selected_image_url:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ShotDetail:
+      type: object
+      required: [shot, characters, items]
+      properties:
+        shot:
+          $ref: "#/components/schemas/ShotDetailShot"
+        scene:
+          allOf:
+            - $ref: "#/components/schemas/SettingWithModel"
+          nullable: true
+        characters:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingWithModel"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingWithModel"
+
+    EnvelopeShotDetail:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotDetail"
+
+    ShotVideo:
+      type: object
+      required: [id, asset_id, created_at]
+      properties:
+        id:
+          type: string
+        asset_id:
+          type: string
+        url:
+          type: string
+          nullable: true
+        job_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeShotVideos:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotVideo"
+
+    EnvelopeShotVideo:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotVideo"
+
+    ShotImage:
+      type: object
+      required: [id, asset_id, source, created_at]
+      properties:
+        id:
+          type: string
+        asset_id:
+          type: string
+        url:
+          type: string
+          nullable: true
+        source:
+          type: string
+          description: Image source enum string.
+          example: generated
+        job_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeShotImages:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotImage"
+
+    AdoptShotVideoRequest:
+      type: object
+      required: [shot_video_id]
+      properties:
+        shot_video_id:
+          type: string
+        video_id:
+          type: string
+          description: Alias of shot_video_id.
+    SettingImage:
+      type: object
+      required: [id, asset_id, source, is_selected, created_at]
+      properties:
+        id:
+          type: string
+        asset_id:
+          type: string
+        url:
+          type: string
+          nullable: true
+        source:
+          type: string
+          description: Image source enum string.
+          example: generated
+        is_selected:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    EnvelopeSettings:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Setting"
+    EnvelopeSettingImage:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/SettingImage"
+    SelectSettingImageRequest:
+      type: object
+      required: [setting_image_id]
+      properties:
+        setting_image_id:
+          type: string
 
     CreateProjectRequest:
       type: object

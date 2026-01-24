@@ -110,3 +110,712 @@ ORDER BY s.sort_index ASC, s.created_at ASC
 
 	return out, true, true, rows.Err()
 }
+
+func (r *ShotRepo) GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (service.ShotDetail, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotDetail{}, false, false, nil
+		}
+		return service.ShotDetail{}, false, false, err
+	}
+
+	const qShot = `
+SELECT
+  s.id::text,
+  s.episode_id::text,
+  s.sort_index,
+  s.shot_no,
+  s.description,
+  s.status::text,
+  s.scene_setting_id::text,
+  s.adopted_video_id::text,
+  s.created_at,
+  s.updated_at
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	var shot service.ShotDetailShot
+	if err := r.pool.QueryRow(ctx, qShot, shotID, projectID).Scan(
+		&shot.ID,
+		&shot.EpisodeID,
+		&shot.SortIndex,
+		&shot.ShotNo,
+		&shot.Description,
+		&shot.Status,
+		&shot.SceneSettingID,
+		&shot.AdoptedVideoID,
+		&shot.CreatedAt,
+		&shot.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotDetail{}, true, false, nil
+		}
+		return service.ShotDetail{}, true, false, err
+	}
+
+	detail := service.ShotDetail{
+		Shot:       shot,
+		Characters: []service.Setting{},
+		Items:      []service.Setting{},
+	}
+
+	const qSettingWithSelectedImageAndModel = `
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM settings s
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if shot.SceneSettingID != nil && *shot.SceneSettingID != "" {
+		var scene service.Setting
+		var modelID *string
+		var modelType *string
+		var modelProvider *string
+		var modelCode *string
+		var modelDisplayName *string
+		var modelIsActive *bool
+		var modelCreatedAt *time.Time
+
+		if err := r.pool.QueryRow(ctx, qSettingWithSelectedImageAndModel, *shot.SceneSettingID, projectID).Scan(
+			&scene.ID,
+			&scene.Type,
+			&scene.Name,
+			&scene.Description,
+			&scene.Origin,
+			&scene.GenerationPrompt,
+			&scene.PreferredModelID,
+			&scene.CreatedAt,
+			&scene.UpdatedAt,
+			&scene.SelectedImageID,
+			&scene.SelectedImageAssetID,
+			&scene.SelectedImageURL,
+			&modelID,
+			&modelType,
+			&modelProvider,
+			&modelCode,
+			&modelDisplayName,
+			&modelIsActive,
+			&modelCreatedAt,
+		); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return service.ShotDetail{}, true, true, err
+			}
+		} else if modelID != nil {
+			var m service.Model
+			m.ID = *modelID
+			if modelType != nil {
+				m.Type = *modelType
+			}
+			if modelProvider != nil {
+				m.Provider = *modelProvider
+			}
+			if modelCode != nil {
+				m.Code = *modelCode
+			}
+			if modelDisplayName != nil {
+				m.DisplayName = *modelDisplayName
+			}
+			if modelIsActive != nil {
+				m.IsActive = *modelIsActive
+			}
+			if modelCreatedAt != nil {
+				m.CreatedAt = *modelCreatedAt
+			}
+			scene.PreferredModel = &m
+			detail.Scene = &scene
+		} else {
+			detail.Scene = &scene
+		}
+	}
+
+	const qCharacters = `
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM shot_characters sc
+JOIN settings s ON s.id = sc.setting_id
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE sc.shot_id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'character'::setting_type
+ORDER BY sc.created_at ASC, s.name ASC
+`
+	rows, err := r.pool.Query(ctx, qCharacters, shotID, projectID)
+	if err != nil {
+		return service.ShotDetail{}, true, true, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var ch service.Setting
+		var modelID *string
+		var modelType *string
+		var modelProvider *string
+		var modelCode *string
+		var modelDisplayName *string
+		var modelIsActive *bool
+		var modelCreatedAt *time.Time
+
+		if err := rows.Scan(
+			&ch.ID,
+			&ch.Type,
+			&ch.Name,
+			&ch.Description,
+			&ch.Origin,
+			&ch.GenerationPrompt,
+			&ch.PreferredModelID,
+			&ch.CreatedAt,
+			&ch.UpdatedAt,
+			&ch.SelectedImageID,
+			&ch.SelectedImageAssetID,
+			&ch.SelectedImageURL,
+			&modelID,
+			&modelType,
+			&modelProvider,
+			&modelCode,
+			&modelDisplayName,
+			&modelIsActive,
+			&modelCreatedAt,
+		); err != nil {
+			return service.ShotDetail{}, true, true, err
+		}
+		if modelID != nil {
+			var m service.Model
+			m.ID = *modelID
+			if modelType != nil {
+				m.Type = *modelType
+			}
+			if modelProvider != nil {
+				m.Provider = *modelProvider
+			}
+			if modelCode != nil {
+				m.Code = *modelCode
+			}
+			if modelDisplayName != nil {
+				m.DisplayName = *modelDisplayName
+			}
+			if modelIsActive != nil {
+				m.IsActive = *modelIsActive
+			}
+			if modelCreatedAt != nil {
+				m.CreatedAt = *modelCreatedAt
+			}
+			ch.PreferredModel = &m
+		}
+		detail.Characters = append(detail.Characters, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return service.ShotDetail{}, true, true, err
+	}
+
+	const qItems = `
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM shot_items si
+JOIN settings s ON s.id = si.setting_id
+LEFT JOIN LATERAL (
+  SELECT ssi.id, ssi.asset_id
+  FROM setting_images ssi
+  WHERE ssi.setting_id = s.id
+    AND ssi.is_selected = true
+  ORDER BY ssi.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE si.shot_id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'item'::setting_type
+ORDER BY si.created_at ASC, s.name ASC
+`
+	itemRows, err := r.pool.Query(ctx, qItems, shotID, projectID)
+	if err != nil {
+		return service.ShotDetail{}, true, true, err
+	}
+	defer itemRows.Close()
+
+	for itemRows.Next() {
+		var it service.Setting
+		var modelID *string
+		var modelType *string
+		var modelProvider *string
+		var modelCode *string
+		var modelDisplayName *string
+		var modelIsActive *bool
+		var modelCreatedAt *time.Time
+
+		if err := itemRows.Scan(
+			&it.ID,
+			&it.Type,
+			&it.Name,
+			&it.Description,
+			&it.Origin,
+			&it.GenerationPrompt,
+			&it.PreferredModelID,
+			&it.CreatedAt,
+			&it.UpdatedAt,
+			&it.SelectedImageID,
+			&it.SelectedImageAssetID,
+			&it.SelectedImageURL,
+			&modelID,
+			&modelType,
+			&modelProvider,
+			&modelCode,
+			&modelDisplayName,
+			&modelIsActive,
+			&modelCreatedAt,
+		); err != nil {
+			return service.ShotDetail{}, true, true, err
+		}
+		if modelID != nil {
+			var m service.Model
+			m.ID = *modelID
+			if modelType != nil {
+				m.Type = *modelType
+			}
+			if modelProvider != nil {
+				m.Provider = *modelProvider
+			}
+			if modelCode != nil {
+				m.Code = *modelCode
+			}
+			if modelDisplayName != nil {
+				m.DisplayName = *modelDisplayName
+			}
+			if modelIsActive != nil {
+				m.IsActive = *modelIsActive
+			}
+			if modelCreatedAt != nil {
+				m.CreatedAt = *modelCreatedAt
+			}
+			it.PreferredModel = &m
+		}
+		detail.Items = append(detail.Items, it)
+	}
+	if err := itemRows.Err(); err != nil {
+		return service.ShotDetail{}, true, true, err
+	}
+
+	return detail, true, true, nil
+}
+
+func (r *ShotRepo) ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  sv.id::text,
+  sv.asset_id::text,
+  a.url,
+  sv.job_id::text,
+  sv.created_at
+FROM shot_videos sv
+JOIN assets a ON a.id = sv.asset_id
+WHERE sv.shot_id = $1::uuid
+ORDER BY sv.created_at DESC, sv.id ASC
+`)
+
+	args := []any{shotID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ShotVideo, 0)
+	for rows.Next() {
+		var v service.ShotVideo
+		var createdAt time.Time
+		if err := rows.Scan(
+			&v.ID,
+			&v.AssetID,
+			&v.URL,
+			&v.JobID,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		v.CreatedAt = createdAt
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  si.id::text,
+  si.asset_id::text,
+  a.url,
+  si.source::text,
+  si.job_id::text,
+  si.created_at
+FROM shot_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.shot_id = $1::uuid
+ORDER BY si.created_at DESC, si.id ASC
+`)
+
+	args := []any{shotID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ShotImage, 0)
+	for rows.Next() {
+		var img service.ShotImage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&img.ID,
+			&img.AssetID,
+			&img.URL,
+			&img.Source,
+			&img.JobID,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		img.CreatedAt = createdAt
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM shot_images
+WHERE id = $1::uuid
+  AND shot_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, shotImageID, shotID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
+}
+
+func (r *ShotRepo) AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (service.ShotVideo, bool, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideo{}, false, false, false, nil
+		}
+		return service.ShotVideo{}, false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideo{}, true, false, false, nil
+		}
+		return service.ShotVideo{}, true, false, false, err
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ShotVideo{}, true, true, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qVideo = `
+SELECT
+  sv.id::text,
+  sv.asset_id::text,
+  a.url,
+  sv.job_id::text,
+  sv.created_at
+FROM shot_videos sv
+JOIN assets a ON a.id = sv.asset_id
+WHERE sv.id = $1::uuid
+  AND sv.shot_id = $2::uuid
+`
+	var video service.ShotVideo
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qVideo, shotVideoID, shotID).Scan(
+		&video.ID,
+		&video.AssetID,
+		&video.URL,
+		&video.JobID,
+		&createdAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideo{}, true, true, false, nil
+		}
+		return service.ShotVideo{}, true, true, false, err
+	}
+	video.CreatedAt = createdAt
+
+	const qUpdate = `
+UPDATE shots
+SET adopted_video_id = $1::uuid,
+    updated_at = now()
+WHERE id = $2::uuid
+RETURNING 1
+`
+	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID).Scan(&ok); err != nil {
+		return service.ShotVideo{}, true, true, false, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ShotVideo{}, true, true, false, err
+	}
+
+	return video, true, true, true, nil
+}

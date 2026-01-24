@@ -1,0 +1,276 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"inspoflow/internal/httpapi/middleware"
+	"inspoflow/internal/httpapi/response"
+	"inspoflow/internal/service"
+)
+
+type SettingService interface {
+	List(ctx context.Context, userID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, error)
+	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
+	Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error
+}
+
+type SettingHandler struct {
+	svc SettingService
+}
+
+func NewSettingHandler(svc SettingService) *SettingHandler {
+	return &SettingHandler{svc: svc}
+}
+
+type SettingDTO struct {
+	ID                   string            `json:"id"`
+	Type                 string            `json:"type"`
+	Name                 string            `json:"name"`
+	Description          *string           `json:"description,omitempty"`
+	Origin               string            `json:"origin"`
+	GenerationPrompt     *string           `json:"generation_prompt,omitempty"`
+	PreferredModelID     *string           `json:"preferred_model_id,omitempty"`
+	SelectedImageID      *string           `json:"selected_image_id,omitempty"`
+	SelectedImageAssetID *string           `json:"selected_image_asset_id,omitempty"`
+	SelectedImageURL     *string           `json:"selected_image_url,omitempty"`
+	Images               []SettingImageDTO `json:"images,omitempty"`
+	CreatedAt            string            `json:"created_at"`
+	UpdatedAt            string            `json:"updated_at"`
+}
+
+type SettingImageDTO struct {
+	ID         string  `json:"id"`
+	AssetID    string  `json:"asset_id"`
+	URL        *string `json:"url,omitempty"`
+	Source     string  `json:"source"`
+	IsSelected bool    `json:"is_selected"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+func (h *SettingHandler) List(w http.ResponseWriter, r *http.Request) {
+	var settingType *string
+	if raw := r.URL.Query().Get("type"); raw != "" {
+		settingType = &raw
+	}
+	h.listWithType(w, r, settingType)
+}
+
+func (h *SettingHandler) ListCharacters(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeCharacter
+	h.listWithType(w, r, &t)
+}
+
+func (h *SettingHandler) ListScenes(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeScene
+	h.listWithType(w, r, &t)
+}
+
+func (h *SettingHandler) ListItems(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeItem
+	h.listWithType(w, r, &t)
+}
+
+func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, settingType *string) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	includeImages := false
+	switch r.URL.Query().Get("images") {
+	case "", "selected":
+		includeImages = false
+	case "all":
+		includeImages = true
+	default:
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid images (must be selected|all)")
+		return
+	}
+
+	items, err := h.svc.List(r.Context(), userID, projectID, settingType, includeImages, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "invalid setting type":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+
+	out := make([]SettingDTO, 0, len(items))
+	for _, s := range items {
+		dto := SettingDTO{
+			ID:                   s.ID,
+			Type:                 s.Type,
+			Name:                 s.Name,
+			Description:          s.Description,
+			Origin:               s.Origin,
+			GenerationPrompt:     s.GenerationPrompt,
+			PreferredModelID:     s.PreferredModelID,
+			SelectedImageID:      s.SelectedImageID,
+			SelectedImageAssetID: s.SelectedImageAssetID,
+			SelectedImageURL:     s.SelectedImageURL,
+			CreatedAt:            s.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:            s.UpdatedAt.Format(time.RFC3339),
+		}
+		if includeImages && len(s.Images) > 0 {
+			dto.Images = make([]SettingImageDTO, 0, len(s.Images))
+			for _, img := range s.Images {
+				dto.Images = append(dto.Images, SettingImageDTO{
+					ID:         img.ID,
+					AssetID:    img.AssetID,
+					URL:        img.URL,
+					Source:     img.Source,
+					IsSelected: img.IsSelected,
+					CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+				})
+			}
+		}
+		out = append(out, dto)
+	}
+	response.OK(w, out)
+}
+
+type SelectSettingImageRequest struct {
+	SettingImageID string `json:"setting_image_id"`
+	ImageID        string `json:"image_id"`
+}
+
+func (h *SettingHandler) PutSelectedImage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	settingID := r.PathValue("settingId")
+	if settingID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing settingId")
+		return
+	}
+
+	var req SelectSettingImageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	settingImageID := req.SettingImageID
+	if settingImageID == "" {
+		settingImageID = req.ImageID
+	}
+	if settingImageID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_image_id is required")
+		return
+	}
+
+	img, err := h.svc.SelectImage(r.Context(), userID, projectID, settingID, settingImageID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found", "setting image not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required", "setting_image_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := SettingImageDTO{
+		ID:         img.ID,
+		AssetID:    img.AssetID,
+		URL:        img.URL,
+		Source:     img.Source,
+		IsSelected: img.IsSelected,
+		CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+	}
+	response.OK(w, out)
+}
+
+func (h *SettingHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	h.deleteWithType(w, r, nil)
+}
+
+func (h *SettingHandler) DeleteCharacter(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeCharacter
+	h.deleteWithType(w, r, &t)
+}
+
+func (h *SettingHandler) DeleteScene(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeScene
+	h.deleteWithType(w, r, &t)
+}
+
+func (h *SettingHandler) DeleteItem(w http.ResponseWriter, r *http.Request) {
+	t := service.SettingTypeItem
+	h.deleteWithType(w, r, &t)
+}
+
+func (h *SettingHandler) deleteWithType(w http.ResponseWriter, r *http.Request, expectedType *string) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	settingID := r.PathValue("settingId")
+	if settingID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing settingId")
+		return
+	}
+
+	if err := h.svc.Delete(r.Context(), userID, projectID, settingID, expectedType); err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required", "invalid setting type":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}
