@@ -85,21 +85,16 @@ API 文档（Swagger / OpenAPI）：
 - `POST /api/v1/auth/sms-codes`：请求短信验证码（MVP 暂未接入真实短信通道，仅落库验证码 hash）
 - `POST /api/v1/auth/tokens`：创建访问 token（支持 `grant_type=sms_code|password`）
 - `GET /api/v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
-- `PATCH /api/v1/users/me`：更新昵称/头像（头像用 `avatar_asset_id` 指向 `assets`）
+- `PATCH /api/v1/users/me`：更新昵称/头像（`avatar_asset_id` 支持传 `assets.id` 或 `https` 图片 URL；URL 会自动写入 `assets` 并回填 `avatar_asset_id`）
 - `PUT /api/v1/users/me/password`：设置/修改密码（落库 `password_hash`）
 - `GET /api/v1/projects`：项目列表（需要登录；返回当前用户创建的项目 + 当前用户作为团队成员参与的项目；传统分页：`?limit=20&offset=0`；）
 - `POST /api/v1/projects`：创建项目（可选传 `cover_url` 作为项目封面）
 - `GET /api/v1/projects/{projectId}`：项目详情
-- `PATCH /api/v1/projects/{projectId}`：更新项目
+- `PATCH /api/v1/projects/{projectId}`：更新项目（支持修改 `name` / `cover_url` / `aspect_ratio` / `style_code`）
 - `DELETE /api/v1/projects/{projectId}`：删除项目（软删除）
-
-## REST API（MVP TODO 占位）
-
-这些路由已在 `internal/httpapi/router.go` 预留，但当前会返回 `501 not implemented`：
-
-- 设定：`/api/v1/projects/{projectId}/settings`
-- 剧集/分镜：`/api/v1/projects/{projectId}/episodes` 及其子资源
-- 导出：`/api/v1/projects/{projectId}/export-jobs`
+- `GET /api/v1/projects/{projectId}/team-members`：项目团队成员列表
+- `POST /api/v1/projects/{projectId}/team-members`：添加项目团队成员（需要项目 owner 权限）
+- `DELETE /api/v1/projects/{projectId}/team-members/{memberUserId}`：删除项目团队成员（需要项目 owner 权限）
 
 ## 文件上传（外部服务）
 
@@ -137,12 +132,12 @@ curl --location 'http://101.33.220.56/common/upload' \
 
 - `/internal/auth/jwt.go`：JWT 签发与解析（`Issue`/`Parse`，Claim 带 `uid`）。
 
-- `/internal/httpapi/router.go`：HTTP 路由注册（已实现的 REST 资源 + 未来资源占位，基于 Go 1.22 `ServeMux` 路由写法）。
+- `/internal/httpapi/router.go`：HTTP 路由注册（已实现的 REST 资源，基于 Go 1.22 `ServeMux` 路由写法）。
 - `/internal/httpapi/middleware/auth.go`：鉴权中间件（解析 `Authorization: Bearer ...`，把 `user_id` 写入 context）。
 - `/internal/httpapi/response/response.go`：统一 JSON 响应封装（`{code,message,data}`；成功 `code=0`，未认证 `code=1`，失败 `code=2`；除未认证返回 401 外，其它失败 HTTP status 统一返回 200），提供 `OK/Created/Err`。
 
 - `/internal/httpapi/handlers/health.go`：健康检查 `GET /healthz`。
-- `/internal/httpapi/handlers/not_implemented.go`：占位 handler（统一返回 `501 not implemented`）。
+- `/internal/httpapi/handlers/not_implemented.go`：统一返回 `501 not implemented` 的 handler（当前未挂载路由）。
 - `/internal/httpapi/handlers/auth.go`：认证相关 handler（创建短信验证码资源、创建 token 资源：sms_code/password 两种 grant）。
 - `/internal/httpapi/handlers/users.go`：用户资源 handler（`/api/v1/users/me` 获取/更新资料、设置密码）。
 - `/internal/httpapi/handlers/projects.go`：项目资源 handler（`/api/v1/projects` 列表/创建，`/api/v1/projects/{id}` 查询/更新/软删）。

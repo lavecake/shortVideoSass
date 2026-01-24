@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ type ShotRepo interface {
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
+	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
+	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
 	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (ShotVideo, bool, bool, bool, error)
 }
@@ -44,7 +47,7 @@ type ShotDetail struct {
 
 type ShotDetailShot struct {
 	ID             string
-	EpisodeID       string
+	EpisodeID      string
 	SortIndex      int32
 	ShotNo         *int32
 	Description    *string
@@ -70,6 +73,27 @@ type ShotImage struct {
 	Source    string
 	JobID     *string
 	CreatedAt time.Time
+}
+
+type ShotImageJob struct {
+	ID             string
+	Status         string
+	ModelID        *string
+	PromptOriginal string
+	PromptPolished *string
+	OutputCount    int32
+	CreatedAt      time.Time
+}
+
+type ShotVideoJob struct {
+	ID                string
+	Status            string
+	Mode              string
+	ModelID           *string
+	DurationSeconds   *int32
+	FirstFrameImageID *string
+	LastFrameImageID  *string
+	CreatedAt         time.Time
 }
 
 func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, error) {
@@ -245,6 +269,142 @@ func (s *ShotService) ListImages(ctx context.Context, userID string, projectID s
 		return nil, errors.New("shot not found")
 	}
 	return items, nil
+}
+
+func (s *ShotService) CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (ShotImageJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ShotImageJob{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return ShotImageJob{}, errors.New("shot_id is required")
+	}
+
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return ShotImageJob{}, errors.New("model_id is required")
+	}
+
+	promptOriginal = strings.TrimSpace(promptOriginal)
+	if promptOriginal == "" {
+		return ShotImageJob{}, errors.New("prompt is required")
+	}
+
+	if promptPolished != nil {
+		p := strings.TrimSpace(*promptPolished)
+		if p == "" {
+			promptPolished = nil
+		} else {
+			promptPolished = &p
+		}
+	}
+
+	oc := int32(1)
+	if outputCount != nil {
+		oc = *outputCount
+	}
+	if oc <= 0 {
+		return ShotImageJob{}, errors.New("output_count must be > 0")
+	}
+
+	job, projectOK, shotOK, err := s.repo.CreateImageJob(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params)
+	if err != nil {
+		return ShotImageJob{}, err
+	}
+	if !projectOK {
+		return ShotImageJob{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return ShotImageJob{}, errors.New("shot not found")
+	}
+
+	job.PromptOriginal = strings.TrimSpace(job.PromptOriginal)
+	if job.PromptPolished != nil {
+		p := strings.TrimSpace(*job.PromptPolished)
+		if p == "" {
+			job.PromptPolished = nil
+		} else {
+			job.PromptPolished = &p
+		}
+	}
+	return job, nil
+}
+
+func (s *ShotService) CreateVideoJob(ctx context.Context, userID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ShotVideoJob{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return ShotVideoJob{}, errors.New("shot_id is required")
+	}
+
+	mode = strings.TrimSpace(mode)
+	switch mode {
+	case "image_to_video", "first_last_frame", "other":
+	default:
+		return ShotVideoJob{}, errors.New("invalid mode")
+	}
+
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return ShotVideoJob{}, errors.New("model_id is required")
+	}
+
+	if durationSeconds != nil && *durationSeconds <= 0 {
+		return ShotVideoJob{}, errors.New("duration_seconds must be > 0")
+	}
+
+	if firstFrameImageID != nil {
+		v := strings.TrimSpace(*firstFrameImageID)
+		if v == "" {
+			firstFrameImageID = nil
+		} else {
+			firstFrameImageID = &v
+		}
+	}
+	if lastFrameImageID != nil {
+		v := strings.TrimSpace(*lastFrameImageID)
+		if v == "" {
+			lastFrameImageID = nil
+		} else {
+			lastFrameImageID = &v
+		}
+	}
+
+	switch mode {
+	case "image_to_video":
+		if firstFrameImageID == nil {
+			return ShotVideoJob{}, errors.New("first_frame_image_id is required")
+		}
+	case "first_last_frame":
+		if firstFrameImageID == nil {
+			return ShotVideoJob{}, errors.New("first_frame_image_id is required")
+		}
+		if lastFrameImageID == nil {
+			return ShotVideoJob{}, errors.New("last_frame_image_id is required")
+		}
+	}
+
+	job, projectOK, shotOK, firstOK, lastOK, err := s.repo.CreateVideoJob(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params)
+	if err != nil {
+		return ShotVideoJob{}, err
+	}
+	if !projectOK {
+		return ShotVideoJob{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return ShotVideoJob{}, errors.New("shot not found")
+	}
+	if !firstOK {
+		return ShotVideoJob{}, errors.New("first frame image not found")
+	}
+	if !lastOK {
+		return ShotVideoJob{}, errors.New("last frame image not found")
+	}
+	return job, nil
 }
 
 func (s *ShotService) DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error {

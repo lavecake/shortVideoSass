@@ -30,6 +30,7 @@ type UserDTO struct {
 	Phone         string  `json:"phone"`
 	Nickname      string  `json:"nickname,omitempty"`
 	AvatarAssetID *string `json:"avatar_asset_id,omitempty"`
+	AvatarURL     *string `json:"avatar_url,omitempty"`
 	CreatedAt     string  `json:"created_at"`
 }
 
@@ -103,6 +104,7 @@ func mapUser(u service.User) UserDTO {
 		Phone:         u.Phone,
 		Nickname:      u.Nickname,
 		AvatarAssetID: u.AvatarAssetID,
+		AvatarURL:     u.AvatarURL,
 		CreatedAt:     createdAt,
 	}
 }

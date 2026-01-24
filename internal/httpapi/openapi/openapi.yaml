@@ -19,7 +19,6 @@ tags:
   - name: Auth
   - name: Users
   - name: Projects
-  - name: TODO
   - name: External
 
 paths:
@@ -179,6 +178,9 @@ paths:
               avatar:
                 value:
                   avatar_asset_id: "2a1f1d3d-5b6a-4c1f-9bf5-79b2f6a6c8c2"
+              avatarUrl:
+                value:
+                  avatar_asset_id: "https://example.com/avatar.png"
       responses:
         "200":
           description: OK
@@ -430,73 +432,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  # Future REST resources (currently return 501 not implemented)
-  /api/v1/projects/{projectId}/source-files:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-    get:
-      tags: [TODO]
-      summary: List project source files (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    post:
-      tags: [TODO]
-      summary: Upload project source file (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/source-files/{sourceFileId}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/SourceFileId"
-    delete:
-      tags: [TODO]
-      summary: Delete project source file (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/parse-jobs:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-    post:
-      tags: [TODO]
-      summary: Create parse job (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    get:
-      tags: [TODO]
-      summary: List parse jobs (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/parse-jobs/{jobId}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/JobId"
-    get:
-      tags: [TODO]
-      summary: Get parse job (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
   /api/v1/projects/{projectId}/settings:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -545,13 +480,28 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeSettings"
                   - $ref: "#/components/schemas/EnvelopeError"
     post:
-      tags: [TODO]
-      summary: Create setting (TODO)
+      tags: [Projects]
+      summary: Create setting
+      description: Creates a setting and queues a setting image generation job (status=`queued`).
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSettingRequest"
       responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeCreateSettingResponse"
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/characters:
     parameters:
@@ -725,22 +675,6 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SettingId"
-    get:
-      tags: [TODO]
-      summary: Get setting (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    patch:
-      tags: [TODO]
-      summary: Update setting (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
     delete:
       tags: [Projects]
       summary: Delete setting
@@ -750,40 +684,6 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/Ok"
-
-  /api/v1/projects/{projectId}/settings/{settingId}/images:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/SettingId"
-    get:
-      tags: [TODO]
-      summary: List setting images (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    post:
-      tags: [TODO]
-      summary: Create setting image (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/settings/{settingId}/image-jobs:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/SettingId"
-    post:
-      tags: [TODO]
-      summary: Create setting image generation job (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
 
   /api/v1/projects/{projectId}/settings/{settingId}/selected-image:
     parameters:
@@ -843,44 +743,6 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeEpisodes"
                   - $ref: "#/components/schemas/EnvelopeError"
-    post:
-      tags: [TODO]
-      summary: Create episode (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/episodes/{episodeId}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/EpisodeId"
-    get:
-      tags: [TODO]
-      summary: Get episode (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    patch:
-      tags: [TODO]
-      summary: Update episode (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    delete:
-      tags: [TODO]
-      summary: Delete episode (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
   /api/v1/projects/{projectId}/episodes/{episodeId}/shots:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -915,15 +777,6 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShots"
                   - $ref: "#/components/schemas/EnvelopeError"
-    post:
-      tags: [TODO]
-      summary: Create shot under an episode (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
   /api/v1/projects/{projectId}/shots/{shotId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -942,74 +795,33 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotDetail"
                   - $ref: "#/components/schemas/EnvelopeError"
-    patch:
-      tags: [TODO]
-      summary: Update shot (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    delete:
-      tags: [TODO]
-      summary: Delete shot (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/shots/{shotId}/characters:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/ShotId"
-    put:
-      tags: [TODO]
-      summary: Set shot characters (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/shots/{shotId}/items:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/ShotId"
-    put:
-      tags: [TODO]
-      summary: Set shot items (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/shots/{shotId}/scene:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/ShotId"
-    put:
-      tags: [TODO]
-      summary: Set shot scene (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
   /api/v1/projects/{projectId}/shots/{shotId}/image-jobs:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     post:
-      tags: [TODO]
-      summary: Create shot image generation job (TODO)
+      tags: [Shots]
+      summary: Create shot image generation job
+      description: Creates a shot image generation job (status=`queued`).
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShotImageJobRequest"
       responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeShotImageJob"
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/shots/{shotId}/images:
     parameters:
@@ -1045,15 +857,6 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotImages"
                   - $ref: "#/components/schemas/EnvelopeError"
-    post:
-      tags: [TODO]
-      summary: Upload shot image (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
   /api/v1/projects/{projectId}/shots/{shotId}/images/{imageId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1079,13 +882,28 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
     post:
-      tags: [TODO]
-      summary: Create shot video generation job (TODO)
+      tags: [Shots]
+      summary: Create shot video generation job
+      description: Creates a shot video generation job (status=`queued`).
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShotVideoJobRequest"
       responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeShotVideoJob"
         "200":
-          $ref: "#/components/responses/NotImplemented"
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/shots/{shotId}/videos:
     parameters:
@@ -1146,49 +964,6 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotVideo"
                   - $ref: "#/components/schemas/EnvelopeError"
-
-  /api/v1/projects/{projectId}/export-jobs:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-    post:
-      tags: [TODO]
-      summary: Create export job (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-    get:
-      tags: [TODO]
-      summary: List export jobs (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/projects/{projectId}/export-jobs/{jobId}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/JobId"
-    get:
-      tags: [TODO]
-      summary: Get export job (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
-
-  /api/v1/models:
-    get:
-      tags: [TODO]
-      summary: List models (TODO)
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          $ref: "#/components/responses/NotImplemented"
 
 components:
   securitySchemes:
@@ -1307,16 +1082,6 @@ components:
             code: 2
             message: internal error
             data: null
-    NotImplemented:
-      description: Not Implemented (HTTP 200, code=2)
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/EnvelopeError"
-          example:
-            code: 2
-            message: not implemented
-            data: null
 
   schemas:
     EnvelopeError:
@@ -1427,6 +1192,10 @@ components:
         avatar_asset_id:
           type: string
           nullable: true
+        avatar_url:
+          type: string
+          nullable: true
+          description: "头像图片 URL（来自 assets.url 或 assets.storage_key）"
         created_at:
           type: string
           format: date-time
@@ -1452,6 +1221,7 @@ components:
         avatar_asset_id:
           type: string
           nullable: true
+          description: "头像素材：可传 assets.id（UUID）或 https 图片 URL（服务端会自动创建 user_avatar 资产并回填为 assets.id）"
 
     SetPasswordRequest:
       type: object
@@ -1903,6 +1673,144 @@ components:
           items:
             $ref: "#/components/schemas/ShotImage"
 
+    CreateShotImageJobRequest:
+      type: object
+      required: [model_id, prompt_original]
+      properties:
+        model_id:
+          type: string
+          description: Image model id (see GET /api/v1/config).
+        preferred_model_id:
+          type: string
+          description: Alias of model_id.
+        prompt:
+          type: string
+          description: Alias of prompt_original.
+        prompt_original:
+          type: string
+        prompt_polished:
+          type: string
+          nullable: true
+        output_count:
+          type: integer
+          description: Number of outputs to generate (default 1).
+          minimum: 1
+        params:
+          type: object
+          description: Arbitrary provider-specific params.
+
+    ShotImageJob:
+      type: object
+      required: [id, status, prompt_original, output_count, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        model_id:
+          type: string
+          nullable: true
+        prompt_original:
+          type: string
+        prompt_polished:
+          type: string
+          nullable: true
+        output_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeShotImageJob:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotImageJob"
+
+    CreateShotVideoJobRequest:
+      type: object
+      required: [mode, model_id]
+      properties:
+        mode:
+          type: string
+          enum: [image_to_video, first_last_frame, other]
+        model_id:
+          type: string
+          description: Video model id (see GET /api/v1/config).
+        preferred_model_id:
+          type: string
+          description: Alias of model_id.
+        duration_seconds:
+          type: integer
+          nullable: true
+          minimum: 1
+        first_frame_image_id:
+          type: string
+          nullable: true
+        last_frame_image_id:
+          type: string
+          nullable: true
+        first_image_id:
+          type: string
+          description: Alias of first_frame_image_id.
+        last_image_id:
+          type: string
+          description: Alias of last_frame_image_id.
+        params:
+          type: object
+          description: Arbitrary provider-specific params.
+
+    ShotVideoJob:
+      type: object
+      required: [id, status, mode, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        mode:
+          type: string
+          enum: [image_to_video, first_last_frame, other]
+        model_id:
+          type: string
+          nullable: true
+        duration_seconds:
+          type: integer
+          nullable: true
+        first_frame_image_id:
+          type: string
+          nullable: true
+        last_frame_image_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeShotVideoJob:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotVideoJob"
+
     AdoptShotVideoRequest:
       type: object
       required: [shot_video_id]
@@ -1964,6 +1872,78 @@ components:
       properties:
         setting_image_id:
           type: string
+
+    CreateSettingRequest:
+      type: object
+      required: [type, name]
+      properties:
+        type:
+          type: string
+          enum: [character, scene, item]
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        prompt:
+          type: string
+          description: Prompt for generating setting images.
+        generation_prompt:
+          type: string
+          description: Alias of prompt.
+        model_id:
+          type: string
+          description: Image model id (see GET /api/v1/config).
+        preferred_model_id:
+          type: string
+          description: Alias of model_id.
+        output_count:
+          type: integer
+          description: Number of outputs to generate (default 1).
+          minimum: 1
+
+    SettingGenerationJob:
+      type: object
+      required: [id, status, prompt, output_count, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        model_id:
+          type: string
+          nullable: true
+        prompt:
+          type: string
+        output_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    CreateSettingResponse:
+      type: object
+      required: [setting, job]
+      properties:
+        setting:
+          $ref: "#/components/schemas/Setting"
+        job:
+          $ref: "#/components/schemas/SettingGenerationJob"
+
+    EnvelopeCreateSettingResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/CreateSettingResponse"
 
     CreateProjectRequest:
       type: object

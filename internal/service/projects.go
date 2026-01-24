@@ -142,6 +142,10 @@ func (s *ProjectService) Update(ctx context.Context, userID string, projectID st
 }
 
 func normalizeOptionalHTTPSURL(raw *string) (*string, error) {
+	return normalizeOptionalHTTPSURLForField(raw, "cover_url")
+}
+
+func normalizeOptionalHTTPSURLForField(raw *string, field string) (*string, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -150,17 +154,17 @@ func normalizeOptionalHTTPSURL(raw *string) (*string, error) {
 		return nil, nil
 	}
 	if len(v) > 2048 {
-		return nil, errors.New("cover_url is too long")
+		return nil, errors.New(field + " is too long")
 	}
 	u, err := url.Parse(v)
 	if err != nil {
-		return nil, errors.New("cover_url must be a valid URL")
+		return nil, errors.New(field + " must be a valid URL")
 	}
 	if u.Scheme != "https" {
-		return nil, errors.New("cover_url must use https")
+		return nil, errors.New(field + " must use https")
 	}
 	if u.Host == "" {
-		return nil, errors.New("cover_url must include host")
+		return nil, errors.New(field + " must include host")
 	}
 	return &v, nil
 }

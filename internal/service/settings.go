@@ -39,8 +39,18 @@ type SettingImage struct {
 	CreatedAt  time.Time
 }
 
+type SettingGenerationJob struct {
+	ID          string
+	Status      string
+	ModelID     *string
+	Prompt      string
+	OutputCount int32
+	CreatedAt   time.Time
+}
+
 type SettingRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]Setting, bool, error)
+	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32) (Setting, SettingGenerationJob, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 }
@@ -114,6 +124,80 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 	}
 
 	return items, nil
+}
+
+func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32) (Setting, SettingGenerationJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Setting{}, SettingGenerationJob{}, errors.New("project_id is required")
+	}
+
+	settingType = strings.TrimSpace(settingType)
+	switch settingType {
+	case SettingTypeCharacter, SettingTypeScene, SettingTypeItem:
+	default:
+		return Setting{}, SettingGenerationJob{}, errors.New("invalid setting type")
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Setting{}, SettingGenerationJob{}, errors.New("name is required")
+	}
+	if description != nil {
+		d := strings.TrimSpace(*description)
+		if d == "" {
+			description = nil
+		} else {
+			description = &d
+		}
+	}
+
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return Setting{}, SettingGenerationJob{}, errors.New("prompt is required")
+	}
+
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return Setting{}, SettingGenerationJob{}, errors.New("model_id is required")
+	}
+
+	oc := int32(1)
+	if outputCount != nil {
+		oc = *outputCount
+	}
+	if oc <= 0 {
+		return Setting{}, SettingGenerationJob{}, errors.New("output_count must be > 0")
+	}
+
+	item, job, ok, err := s.repo.CreateWithGenerationJob(ctx, userID, projectID, settingType, name, description, prompt, modelID, oc)
+	if err != nil {
+		return Setting{}, SettingGenerationJob{}, err
+	}
+	if !ok {
+		return Setting{}, SettingGenerationJob{}, errors.New("project not found")
+	}
+
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Description != nil {
+		d := strings.TrimSpace(*item.Description)
+		if d == "" {
+			item.Description = nil
+		} else {
+			item.Description = &d
+		}
+	}
+	if item.GenerationPrompt != nil {
+		p := strings.TrimSpace(*item.GenerationPrompt)
+		if p == "" {
+			item.GenerationPrompt = nil
+		} else {
+			item.GenerationPrompt = &p
+		}
+	}
+
+	job.Prompt = strings.TrimSpace(job.Prompt)
+	return item, job, nil
 }
 
 func (s *SettingService) SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (SettingImage, error) {

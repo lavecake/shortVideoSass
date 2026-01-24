@@ -13,6 +13,7 @@ import (
 
 type SettingService interface {
 	List(ctx context.Context, userID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, error)
+	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32) (service.Setting, service.SettingGenerationJob, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
 	Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error
 }
@@ -48,6 +49,15 @@ type SettingImageDTO struct {
 	Source     string  `json:"source"`
 	IsSelected bool    `json:"is_selected"`
 	CreatedAt  string  `json:"created_at"`
+}
+
+type SettingGenerationJobDTO struct {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	ModelID     *string `json:"model_id,omitempty"`
+	Prompt      string  `json:"prompt"`
+	OutputCount int32   `json:"output_count"`
+	CreatedAt   string  `json:"created_at"`
 }
 
 func (h *SettingHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +167,87 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 		out = append(out, dto)
 	}
 	response.OK(w, out)
+}
+
+type CreateSettingRequest struct {
+	Type             string  `json:"type"`
+	Name             string  `json:"name"`
+	Description      *string `json:"description,omitempty"`
+	Prompt           string  `json:"prompt"`
+	GenerationPrompt string  `json:"generation_prompt"`
+	ModelID          string  `json:"model_id"`
+	PreferredModelID string  `json:"preferred_model_id"`
+	OutputCount      *int32  `json:"output_count,omitempty"`
+}
+
+type CreateSettingResponse struct {
+	Setting SettingDTO              `json:"setting"`
+	Job     SettingGenerationJobDTO `json:"job"`
+}
+
+func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	var req CreateSettingRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	prompt := req.GenerationPrompt
+	if prompt == "" {
+		prompt = req.Prompt
+	}
+	modelID := req.PreferredModelID
+	if modelID == "" {
+		modelID = req.ModelID
+	}
+
+	item, job, err := h.svc.Create(r.Context(), userID, projectID, req.Type, req.Name, req.Description, prompt, modelID, req.OutputCount)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "invalid setting type", "name is required", "prompt is required", "model_id is required", "output_count must be > 0", "setting already exists", "invalid model":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	outSetting := SettingDTO{
+		ID:               item.ID,
+		Type:             item.Type,
+		Name:             item.Name,
+		Description:      item.Description,
+		Origin:           item.Origin,
+		GenerationPrompt: item.GenerationPrompt,
+		PreferredModelID: item.PreferredModelID,
+		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
+	}
+	outJob := SettingGenerationJobDTO{
+		ID:          job.ID,
+		Status:      job.Status,
+		ModelID:     job.ModelID,
+		Prompt:      job.Prompt,
+		OutputCount: job.OutputCount,
+		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
+	}
+
+	response.Created(w, CreateSettingResponse{Setting: outSetting, Job: outJob})
 }
 
 type SelectSettingImageRequest struct {

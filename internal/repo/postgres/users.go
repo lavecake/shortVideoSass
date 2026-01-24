@@ -3,11 +3,14 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"inspoflow/internal/service"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,13 +35,20 @@ RETURNING id, phone_e164
 
 func (r *UserRepo) GetByID(ctx context.Context, userID string) (service.User, error) {
 	const q = `
-SELECT id, phone_e164, coalesce(nickname, ''), avatar_asset_id::text, created_at
-FROM users
-WHERE id = $1
+SELECT
+  u.id,
+  u.phone_e164,
+  coalesce(u.nickname, ''),
+  u.avatar_asset_id::text,
+  coalesce(a.url, a.storage_key) AS avatar_url,
+  u.created_at
+FROM users u
+LEFT JOIN assets a ON a.id = u.avatar_asset_id
+WHERE u.id = $1
 `
 	var u service.User
 	var createdAt time.Time
-	if err := r.pool.QueryRow(ctx, q, userID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &createdAt); err != nil {
+	if err := r.pool.QueryRow(ctx, q, userID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &u.AvatarURL, &createdAt); err != nil {
 		return service.User{}, err
 	}
 	u.CreatedAt = createdAt
@@ -46,7 +56,41 @@ WHERE id = $1
 }
 
 func (r *UserRepo) UpdateProfile(ctx context.Context, userID string, nickname *string, avatarAssetID *string) (service.User, error) {
-	const q = `
+	if avatarAssetID != nil {
+		v := strings.TrimSpace(*avatarAssetID)
+		*avatarAssetID = v
+	}
+	if avatarAssetID != nil && *avatarAssetID != "" && strings.HasPrefix(*avatarAssetID, "https://") {
+		tx, err := r.pool.Begin(ctx)
+		if err != nil {
+			return service.User{}, err
+		}
+		defer tx.Rollback(ctx)
+
+		id, err := getOrCreateUserAvatarAssetID(ctx, tx, userID, *avatarAssetID)
+		if err != nil {
+			return service.User{}, err
+		}
+		avatarAssetID = &id
+
+		u, err := updateUserProfileTx(ctx, tx, userID, nickname, avatarAssetID)
+		if err != nil {
+			return service.User{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return service.User{}, err
+		}
+		return u, nil
+	}
+	return updateUserProfileTx(ctx, r.pool, userID, nickname, avatarAssetID)
+}
+
+type userProfileUpdater interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func updateUserProfileTx(ctx context.Context, querier userProfileUpdater, userID string, nickname *string, avatarAssetID *string) (service.User, error) {
+	const sql = `
 UPDATE users
 SET
   nickname = COALESCE($2::text, nickname),
@@ -56,15 +100,59 @@ SET
     ELSE $3::uuid
   END
 WHERE id = $1
-RETURNING id, phone_e164, coalesce(nickname, ''), avatar_asset_id::text, created_at
+RETURNING
+  id,
+  phone_e164,
+  coalesce(nickname, ''),
+  avatar_asset_id::text,
+  (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = avatar_asset_id) AS avatar_url,
+  created_at
 `
 	var u service.User
 	var createdAt time.Time
-	if err := r.pool.QueryRow(ctx, q, userID, nickname, avatarAssetID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &createdAt); err != nil {
+	if err := querier.QueryRow(ctx, sql, userID, nickname, avatarAssetID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &u.AvatarURL, &createdAt); err != nil {
 		return service.User{}, err
 	}
 	u.CreatedAt = createdAt
 	return u, nil
+}
+
+func getOrCreateUserAvatarAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, avatarURL string) (string, error) {
+	const qGet = `
+SELECT id::text, kind::text
+FROM assets
+WHERE storage_key = $1
+`
+	var id string
+	var kind string
+	if err := tx.QueryRow(ctx, qGet, avatarURL).Scan(&id, &kind); err == nil {
+		if kind != "user_avatar" {
+			return "", fmt.Errorf("avatar_asset_id is already used by asset kind %q", kind)
+		}
+		return id, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	const qInsert = `
+INSERT INTO assets (owner_user_id, kind, storage_key, url)
+VALUES ($1::uuid, 'user_avatar'::asset_kind, $2, $2)
+RETURNING id::text
+`
+	if err := tx.QueryRow(ctx, qInsert, ownerUserID, avatarURL).Scan(&id); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if err := tx.QueryRow(ctx, qGet, avatarURL).Scan(&id, &kind); err != nil {
+				return "", err
+			}
+			if kind != "user_avatar" {
+				return "", fmt.Errorf("avatar_asset_id is already used by asset kind %q", kind)
+			}
+			return id, nil
+		}
+		return "", err
+	}
+	return id, nil
 }
 
 func (r *UserRepo) SetPasswordHash(ctx context.Context, userID string, passwordHash string) error {

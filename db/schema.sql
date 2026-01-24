@@ -19,6 +19,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'asset_kind') THEN
     CREATE TYPE asset_kind AS ENUM (
       'project_cover',
+      'user_avatar',
       'project_source_file',
       'setting_reference_image',
       'setting_image',
@@ -47,6 +48,22 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'model_type') THEN
     CREATE TYPE model_type AS ENUM ('image', 'video');
+  END IF;
+END $$;
+
+-- Ensure enum value exists for older DBs that already created asset_kind.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'asset_kind') THEN
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typname = 'asset_kind'
+        AND e.enumlabel = 'user_avatar'
+    ) THEN
+      ALTER TYPE asset_kind ADD VALUE 'user_avatar';
+    END IF;
   END IF;
 END $$;
 

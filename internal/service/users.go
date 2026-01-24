@@ -27,6 +27,24 @@ func (s *UserService) Update(ctx context.Context, userID string, nickname *strin
 	if strings.TrimSpace(userID) == "" {
 		return User{}, errors.New("user_id is required")
 	}
+	if nickname != nil {
+		v := strings.TrimSpace(*nickname)
+		*nickname = v
+	}
+	if avatarAssetID != nil {
+		v := strings.TrimSpace(*avatarAssetID)
+		*avatarAssetID = v
+		if v != "" && (strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")) {
+			normalized, err := normalizeOptionalHTTPSURLForField(avatarAssetID, "avatar_asset_id")
+			if err != nil {
+				return User{}, err
+			}
+			if normalized == nil {
+				return User{}, errors.New("avatar_asset_id cannot be empty")
+			}
+			avatarAssetID = normalized
+		}
+	}
 	return s.users.UpdateProfile(ctx, userID, nickname, avatarAssetID)
 }
 
@@ -48,4 +66,3 @@ func (s *UserService) SetPassword(ctx context.Context, userID string, password s
 	}
 	return s.users.SetPasswordHash(ctx, userID, string(hash))
 }
-

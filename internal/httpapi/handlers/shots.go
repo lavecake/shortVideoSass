@@ -16,6 +16,8 @@ type ShotService interface {
 	GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
+	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
+	CreateVideoJob(ctx context.Context, userID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (service.ShotVideoJob, error)
 	DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error
 	AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) (service.ShotVideo, error)
 }
@@ -116,15 +118,15 @@ type SettingWithModelDTO struct {
 
 type ShotDetailShotDTO struct {
 	ID             string  `json:"id"`
-	EpisodeID       string  `json:"episode_id"`
-	SortIndex       int32   `json:"sort_index"`
-	ShotNo          *int32  `json:"shot_no,omitempty"`
-	Description     *string `json:"description,omitempty"`
-	Status          string  `json:"status"`
-	SceneSettingID  *string `json:"scene_setting_id,omitempty"`
-	AdoptedVideoID  *string `json:"adopted_video_id,omitempty"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	EpisodeID      string  `json:"episode_id"`
+	SortIndex      int32   `json:"sort_index"`
+	ShotNo         *int32  `json:"shot_no,omitempty"`
+	Description    *string `json:"description,omitempty"`
+	Status         string  `json:"status"`
+	SceneSettingID *string `json:"scene_setting_id,omitempty"`
+	AdoptedVideoID *string `json:"adopted_video_id,omitempty"`
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      string  `json:"updated_at"`
 }
 
 type ShotDetailDTO struct {
@@ -213,7 +215,7 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	out := ShotDetailDTO{
 		Shot: ShotDetailShotDTO{
-			ID:            item.Shot.ID,
+			ID:             item.Shot.ID,
 			EpisodeID:      item.Shot.EpisodeID,
 			SortIndex:      item.Shot.SortIndex,
 			ShotNo:         item.Shot.ShotNo,
@@ -298,6 +300,89 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	response.OK(w, out)
+}
+
+type CreateShotImageJobRequest struct {
+	ModelID          string          `json:"model_id"`
+	PreferredModelID string          `json:"preferred_model_id"`
+	Prompt           string          `json:"prompt"`
+	PromptOriginal   string          `json:"prompt_original"`
+	PromptPolished   *string         `json:"prompt_polished,omitempty"`
+	OutputCount      *int32          `json:"output_count,omitempty"`
+	Params           json.RawMessage `json:"params,omitempty"`
+}
+
+type ShotImageJobDTO struct {
+	ID             string  `json:"id"`
+	Status         string  `json:"status"`
+	ModelID        *string `json:"model_id,omitempty"`
+	PromptOriginal string  `json:"prompt_original"`
+	PromptPolished *string `json:"prompt_polished,omitempty"`
+	OutputCount    int32   `json:"output_count"`
+	CreatedAt      string  `json:"created_at"`
+}
+
+func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req CreateShotImageJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	modelID := req.PreferredModelID
+	if modelID == "" {
+		modelID = req.ModelID
+	}
+	promptOriginal := req.PromptOriginal
+	if promptOriginal == "" {
+		promptOriginal = req.Prompt
+	}
+	params := req.Params
+	if len(params) == 0 {
+		params = nil
+	}
+
+	job, err := h.svc.CreateImageJob(r.Context(), userID, projectID, shotID, modelID, promptOriginal, req.PromptPolished, req.OutputCount, params)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "model_id is required", "prompt is required", "output_count must be > 0", "invalid model":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotImageJobDTO{
+		ID:             job.ID,
+		Status:         job.Status,
+		ModelID:        job.ModelID,
+		PromptOriginal: job.PromptOriginal,
+		PromptPolished: job.PromptPolished,
+		OutputCount:    job.OutputCount,
+		CreatedAt:      job.CreatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
 }
 
 type ShotImageDTO struct {
@@ -408,6 +493,108 @@ func (h *ShotHandler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, map[string]any{"ok": true})
+}
+
+type CreateShotVideoJobRequest struct {
+	Mode              string          `json:"mode"`
+	ModelID           string          `json:"model_id"`
+	PreferredModelID  string          `json:"preferred_model_id"`
+	DurationSeconds   *int32          `json:"duration_seconds,omitempty"`
+	FirstFrameImageID string          `json:"first_frame_image_id"`
+	LastFrameImageID  string          `json:"last_frame_image_id"`
+	FirstImageID      string          `json:"first_image_id"`
+	LastImageID       string          `json:"last_image_id"`
+	Params            json.RawMessage `json:"params,omitempty"`
+}
+
+type ShotVideoJobDTO struct {
+	ID                string  `json:"id"`
+	Status            string  `json:"status"`
+	Mode              string  `json:"mode"`
+	ModelID           *string `json:"model_id,omitempty"`
+	DurationSeconds   *int32  `json:"duration_seconds,omitempty"`
+	FirstFrameImageID *string `json:"first_frame_image_id,omitempty"`
+	LastFrameImageID  *string `json:"last_frame_image_id,omitempty"`
+	CreatedAt         string  `json:"created_at"`
+}
+
+func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req CreateShotVideoJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	modelID := req.PreferredModelID
+	if modelID == "" {
+		modelID = req.ModelID
+	}
+
+	var firstFrameImageID *string
+	first := req.FirstFrameImageID
+	if first == "" {
+		first = req.FirstImageID
+	}
+	if first != "" {
+		firstFrameImageID = &first
+	}
+
+	var lastFrameImageID *string
+	last := req.LastFrameImageID
+	if last == "" {
+		last = req.LastImageID
+	}
+	if last != "" {
+		lastFrameImageID = &last
+	}
+
+	params := req.Params
+	if len(params) == 0 {
+		params = nil
+	}
+
+	job, err := h.svc.CreateVideoJob(r.Context(), userID, projectID, shotID, req.Mode, modelID, req.DurationSeconds, firstFrameImageID, lastFrameImageID, params)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "first frame image not found", "last frame image not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "mode is required", "invalid mode", "model_id is required", "duration_seconds must be > 0", "first_frame_image_id is required", "last_frame_image_id is required", "invalid model":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotVideoJobDTO{
+		ID:                job.ID,
+		Status:            job.Status,
+		Mode:              job.Mode,
+		ModelID:           job.ModelID,
+		DurationSeconds:   job.DurationSeconds,
+		FirstFrameImageID: job.FirstFrameImageID,
+		LastFrameImageID:  job.LastFrameImageID,
+		CreatedAt:         job.CreatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
 }
 
 type AdoptShotVideoRequest struct {

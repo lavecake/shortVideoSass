@@ -20,6 +20,7 @@ type User struct {
 	Phone         string
 	Nickname      string
 	AvatarAssetID *string
+	AvatarURL     *string
 	CreatedAt     time.Time
 }
 
