@@ -21,6 +21,7 @@ type ProjectService interface {
 	Delete(ctx context.Context, userID string, projectID string) error
 	ListTeamMembers(ctx context.Context, userID string, projectID string) ([]service.ProjectTeamMember, error)
 	AddTeamMember(ctx context.Context, userID string, projectID string, name string, phone string, remark *string) (service.ProjectTeamMember, error)
+	UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, error)
 	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
 }
 
@@ -253,6 +254,46 @@ func (h *ProjectHandler) DeleteTeamMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	response.OK(w, map[string]any{"ok": true})
+}
+
+type UpdateProjectTeamMemberRequest struct {
+	Name   *string `json:"name,omitempty"`
+	Remark *string `json:"remark,omitempty"`
+}
+
+func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	memberUserID := r.PathValue("memberUserId")
+	if memberUserID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing memberUserId")
+		return
+	}
+
+	var req UpdateProjectTeamMemberRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	item, err := h.svc.UpdateTeamMember(r.Context(), userID, projectID, memberUserID, req.Name, req.Remark)
+	if err != nil {
+		if err.Error() == "project not found" || err.Error() == "member not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.OK(w, mapProjectTeamMember(item))
 }
 
 func mapProjectTeamMember(m service.ProjectTeamMember) ProjectTeamMemberDTO {

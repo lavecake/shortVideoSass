@@ -510,3 +510,77 @@ WHERE project_id = $1::uuid
 	}
 	return true, true, nil
 }
+
+func (r *ProjectRepo) UpdateTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, bool, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ProjectTeamMember{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qCheckOwner = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role = 'owner'::project_member_role
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ProjectTeamMember{}, false, false, nil
+		}
+		return service.ProjectTeamMember{}, false, false, err
+	}
+
+	const q = `
+WITH updated AS (
+  UPDATE project_members pm
+  SET
+    name = CASE WHEN $4::text IS NULL THEN pm.name ELSE NULLIF($4::text, '') END,
+    remark = CASE WHEN $5::text IS NULL THEN pm.remark ELSE NULLIF($5::text, '') END
+  WHERE pm.project_id = $2::uuid
+    AND pm.user_id = $3::uuid
+  RETURNING pm.user_id, pm.role, coalesce(pm.name, '') AS name, coalesce(pm.remark, '') AS remark, pm.created_at
+)
+SELECT
+  u.id::text,
+  u.phone_e164,
+  updated.role::text,
+  updated.name,
+  updated.remark,
+  updated.created_at
+FROM updated
+JOIN users u ON u.id = updated.user_id
+`
+	var m service.ProjectTeamMember
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, q, requesterUserID, projectID, memberUserID, name, remark).Scan(
+		&m.UserID, &m.Phone, &m.Role, &m.Name, &m.Remark, &createdAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ProjectTeamMember{}, true, false, nil
+		}
+		return service.ProjectTeamMember{}, true, false, err
+	}
+	if strings.TrimSpace(m.Name) == "" {
+		m.Name = m.Phone
+	}
+	m.CreatedAt = createdAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ProjectTeamMember{}, true, false, err
+	}
+	return m, true, true, nil
+}

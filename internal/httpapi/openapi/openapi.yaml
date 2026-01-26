@@ -413,6 +413,41 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/MemberUserId"
+    patch:
+      tags: [Projects]
+      summary: Update project team member
+      description: |
+        Updates a team member's display name and/or remark within a project.
+        Requires project owner permission.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectTeamMemberRequest"
+            examples:
+              name:
+                value:
+                  name: "Alice Zhang"
+              remark:
+                value:
+                  remark: "Producer"
+              clearRemark:
+                value:
+                  remark: ""
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeProjectTeamMember"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     delete:
       tags: [Projects]
       summary: Delete project team member
@@ -2037,6 +2072,19 @@ components:
         phone:
           type: string
           description: Phone number (MVP normalizer assumes CN numbers; stored as E.164-ish string)
+        remark:
+          type: string
+          nullable: true
+
+    UpdateProjectTeamMemberRequest:
+      type: object
+      description: |
+        Patch semantics: only provided fields are updated.
+        Setting remark to an empty string clears it.
+      properties:
+        name:
+          type: string
+          maxLength: 50
         remark:
           type: string
           nullable: true

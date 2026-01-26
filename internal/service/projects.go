@@ -35,6 +35,7 @@ type ProjectRepo interface {
 	SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error)
 	ListTeamMembers(ctx context.Context, requesterUserID string, projectID string) ([]ProjectTeamMember, bool, error)
 	AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (ProjectTeamMember, bool, error)
+	UpdateTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string, name *string, remark *string) (ProjectTeamMember, bool, bool, error)
 	DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error)
 }
 
@@ -258,4 +259,46 @@ func (s *ProjectService) DeleteTeamMember(ctx context.Context, userID string, pr
 		return errors.New("member not found")
 	}
 	return nil
+}
+
+func (s *ProjectService) UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (ProjectTeamMember, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ProjectTeamMember{}, errors.New("project_id is required")
+	}
+	memberUserID = strings.TrimSpace(memberUserID)
+	if memberUserID == "" {
+		return ProjectTeamMember{}, errors.New("member_user_id is required")
+	}
+	if name == nil && remark == nil {
+		return ProjectTeamMember{}, errors.New("no fields to update")
+	}
+
+	if name != nil {
+		n := strings.TrimSpace(*name)
+		if n == "" {
+			return ProjectTeamMember{}, errors.New("name cannot be empty")
+		}
+		if len([]rune(n)) > 50 {
+			return ProjectTeamMember{}, errors.New("name must be <= 50 characters")
+		}
+		*name = n
+	}
+
+	if remark != nil {
+		r := strings.TrimSpace(*remark)
+		*remark = r
+	}
+
+	item, ok, updated, err := s.repo.UpdateTeamMember(ctx, userID, projectID, memberUserID, name, remark)
+	if err != nil {
+		return ProjectTeamMember{}, err
+	}
+	if !ok {
+		return ProjectTeamMember{}, errors.New("project not found")
+	}
+	if !updated {
+		return ProjectTeamMember{}, errors.New("member not found")
+	}
+	return item, nil
 }
