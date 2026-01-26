@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,6 +42,7 @@ SELECT
   coalesce(u.nickname, ''),
   u.avatar_asset_id::text,
   coalesce(a.url, a.storage_key) AS avatar_url,
+  u.credits_balance,
   u.created_at
 FROM users u
 LEFT JOIN assets a ON a.id = u.avatar_asset_id
@@ -48,7 +50,7 @@ WHERE u.id = $1
 `
 	var u service.User
 	var createdAt time.Time
-	if err := r.pool.QueryRow(ctx, q, userID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &u.AvatarURL, &createdAt); err != nil {
+	if err := r.pool.QueryRow(ctx, q, userID).Scan(&u.ID, &u.Phone, &u.Nickname, &u.AvatarAssetID, &u.AvatarURL, &u.CreditsBalance, &createdAt); err != nil {
 		return service.User{}, err
 	}
 	u.CreatedAt = createdAt
@@ -115,6 +117,68 @@ RETURNING
 	}
 	u.CreatedAt = createdAt
 	return u, nil
+}
+
+func (r *UserRepo) ListCreditLedger(ctx context.Context, userID string, kind *string, limit *int32, offset *int32) ([]service.CreditLedgerEntry, error) {
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  cl.id::text,
+  cl.kind,
+  cl.spend_type_code,
+  cl.delta_credits,
+  cl.memo,
+  cl.metadata,
+  cl.created_at
+FROM credit_ledger cl
+WHERE cl.user_id = $1::uuid
+`)
+
+	args := []any{userID}
+	if kind != nil {
+		args = append(args, *kind)
+		sb.WriteString(fmt.Sprintf(" AND cl.kind = $%d", len(args)))
+	}
+	sb.WriteString(`
+ORDER BY cl.created_at DESC, cl.id DESC
+`)
+
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]service.CreditLedgerEntry, 0, 16)
+	for rows.Next() {
+		var e service.CreditLedgerEntry
+		var meta json.RawMessage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&e.ID,
+			&e.Kind,
+			&e.SpendTypeCode,
+			&e.DeltaCredits,
+			&e.Memo,
+			&meta,
+			&createdAt,
+		); err != nil {
+			return nil, err
+		}
+		e.Metadata = meta
+		e.CreatedAt = createdAt
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func getOrCreateUserAvatarAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, avatarURL string) (string, error) {

@@ -85,6 +85,7 @@ API 文档（Swagger / OpenAPI）：
 - `POST /api/v1/auth/sms-codes`：请求短信验证码（MVP 暂未接入真实短信通道，仅落库验证码 hash）
 - `POST /api/v1/auth/tokens`：创建访问 token（支持 `grant_type=sms_code|password`）
 - `GET /api/v1/users/me`：获取当前用户信息（需要 `Authorization: Bearer <token>`）
+- `GET /api/v1/users/me/credit-ledger`：分页获取当前用户积分明细（`?kind=spend&limit=20&offset=0`；需要 `Authorization: Bearer <token>`）
 - `PATCH /api/v1/users/me`：更新昵称/头像（`avatar_asset_id` 支持传 `assets.id` 或 `https` 图片 URL；URL 会自动写入 `assets` 并回填 `avatar_asset_id`）
 - `PUT /api/v1/users/me/password`：设置/修改密码（落库 `password_hash`）
 - `GET /api/v1/projects`：项目列表（需要登录；返回当前用户创建的项目 + 当前用户作为团队成员参与的项目；传统分页：`?limit=20&offset=0`；）

@@ -212,6 +212,49 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/users/me/credit-ledger:
+    get:
+      tags: [Credits]
+      summary: List current user credit ledger entries
+      description: |
+        Returns the current user's credit ledger entries (earn/spend/adjust), ordered by `created_at` descending.
+        Supports pagination via `limit`/`offset`, and optional filter by `kind`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Filter by ledger kind.
+          schema:
+            $ref: "#/components/schemas/CreditLedgerKind"
+        - name: limit
+          in: query
+          required: false
+          description: Page size (max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (>= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeCreditLedgerEntries"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/users/me/password:
     put:
       tags: [Users]
@@ -1274,7 +1317,7 @@ components:
 
     User:
       type: object
-      required: [id, phone, created_at]
+      required: [id, phone, credits_balance, created_at]
       properties:
         id:
           type: string
@@ -1290,6 +1333,11 @@ components:
           type: string
           nullable: true
           description: "头像图片 URL（来自 assets.url 或 assets.storage_key）"
+        credits_balance:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Current credits balance snapshot
         created_at:
           type: string
           format: date-time
@@ -1305,6 +1353,55 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/User"
+
+    CreditLedgerKind:
+      type: string
+      enum: [earn, spend, adjust]
+      description: Ledger kind enum.
+
+    CreditLedgerEntry:
+      type: object
+      required: [id, kind, delta_credits, metadata, created_at]
+      properties:
+        id:
+          type: string
+          description: Ledger entry UUID
+        kind:
+          $ref: "#/components/schemas/CreditLedgerKind"
+        spend_type_code:
+          type: string
+          nullable: true
+          description: Spend type code (only present when kind=spend; mapped by config).
+        delta_credits:
+          type: integer
+          format: int32
+          description: Signed credits delta (positive=earn/adjust, negative=spend).
+        memo:
+          type: string
+          nullable: true
+          description: Optional memo/remark.
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Arbitrary metadata JSON object.
+        created_at:
+          type: string
+          format: date-time
+
+    EnvelopeCreditLedgerEntries:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreditLedgerEntry"
 
     UpdateMeRequest:
       type: object

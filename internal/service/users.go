@@ -23,6 +23,26 @@ func (s *UserService) Get(ctx context.Context, userID string) (User, error) {
 	return s.users.GetByID(ctx, userID)
 }
 
+func (s *UserService) ListCreditLedger(ctx context.Context, userID string, kind *string, limit *int32, offset *int32) ([]CreditLedgerEntry, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, errors.New("user_id is required")
+	}
+	if kind != nil {
+		v := strings.TrimSpace(*kind)
+		if v == "" {
+			kind = nil
+		} else {
+			switch v {
+			case "earn", "spend", "adjust":
+			default:
+				return nil, errors.New("invalid kind")
+			}
+			kind = &v
+		}
+	}
+	return s.users.ListCreditLedger(ctx, userID, kind, limit, offset)
+}
+
 func (s *UserService) Update(ctx context.Context, userID string, nickname *string, avatarAssetID *string) (User, error) {
 	if strings.TrimSpace(userID) == "" {
 		return User{}, errors.New("user_id is required")

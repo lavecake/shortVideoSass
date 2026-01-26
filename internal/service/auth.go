@@ -16,17 +16,19 @@ import (
 )
 
 type User struct {
-	ID            string
-	Phone         string
-	Nickname      string
-	AvatarAssetID *string
-	AvatarURL     *string
-	CreatedAt     time.Time
+	ID             string
+	Phone          string
+	Nickname       string
+	AvatarAssetID  *string
+	AvatarURL      *string
+	CreditsBalance int
+	CreatedAt      time.Time
 }
 
 type UserRepo interface {
 	GetOrCreateByPhone(ctx context.Context, phoneE164 string) (User, error)
 	GetByID(ctx context.Context, userID string) (User, error)
+	ListCreditLedger(ctx context.Context, userID string, kind *string, limit *int32, offset *int32) ([]CreditLedgerEntry, error)
 	UpdateProfile(ctx context.Context, userID string, nickname *string, avatarAssetID *string) (User, error)
 	SetPasswordHash(ctx context.Context, userID string, passwordHash string) error
 	GetPasswordHashByPhone(ctx context.Context, phoneE164 string) (userID string, passwordHash string, ok bool, err error)

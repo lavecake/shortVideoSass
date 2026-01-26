@@ -39,6 +39,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	// Users (protected)
 	mux.Handle("GET "+apiV1Prefix+"/users/me", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.Me)))
+	mux.Handle("GET "+apiV1Prefix+"/users/me/credit-ledger", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.ListCreditLedger)))
 	mux.Handle("PATCH "+apiV1Prefix+"/users/me", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.PatchMe)))
 	mux.Handle("PUT "+apiV1Prefix+"/users/me/password", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.PutPassword)))
 
