@@ -10,6 +10,7 @@
 
 - **多租户隔离**：核心资源（`projects`、`settings`、`episodes`、`shots`）均通过 `owner_user_id` 或 `project_id` 归属用户；查询时建议强制带上归属条件。
 - **统一素材表**：`assets` 用来承载“上传文件 / 生成图片 / 生成视频 / 导出包”等所有二进制对象的元数据（实际文件建议存对象存储，表里存 `storage_key/url` 等）。
+- **积分充值套餐**：`credit_packages` 维护“积分数量 ↔ 售价（元）”的固定映射（用于客户端展示与下单参数校验），通过 `is_active/sort_index` 控制上下架与排序。
 - **生成任务与产物分离**：
   - 任务：`*_jobs`（记录 prompt / model / params / 状态 / 错误）
   - 产物：`setting_images`、`shot_images`、`shot_videos`（一条产物对应一个 `asset_id`）

@@ -16,6 +16,7 @@ servers:
 tags:
   - name: Health
   - name: Config
+  - name: Credits
   - name: Auth
   - name: Users
   - name: Projects
@@ -81,6 +82,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvelopeV1Config"
+
+  /api/v1/credit-packages:
+    get:
+      tags: [Credits]
+      summary: List active credit packages
+      description: |
+        Returns credit recharge packages where `is_active=true`.
+
+        Notes:
+        - Public endpoint (no auth).
+        - Sorted by `sort_index` then `credits`.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeCreditPackages"
 
   /api/v1/auth/sms-codes:
     post:
@@ -1152,6 +1171,46 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/OkData"
+
+    CreditPackage:
+      type: object
+      required: [id, credits, price_yuan, sort_index, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          description: Credit package UUID
+        credits:
+          type: integer
+          minimum: 1
+          description: Credits amount
+        price_yuan:
+          type: integer
+          minimum: 1
+          description: Price in CNY (yuan)
+        sort_index:
+          type: integer
+          description: Sort order (smaller first)
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    EnvelopeCreditPackages:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreditPackage"
 
     RequestSMSCodeRequest:
       type: object

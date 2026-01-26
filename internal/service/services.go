@@ -10,6 +10,7 @@ type Services struct {
 	Shots    *ShotService
 	Settings *SettingService
 	Models   *ModelService
+	Credits  *CreditPackageService
 }
 
 type Repos struct {
@@ -20,6 +21,7 @@ type Repos struct {
 	Shots    ShotRepo
 	Settings SettingRepo
 	Models   ModelRepo
+	Credits  CreditPackageRepo
 }
 
 func New(repos Repos, jwtSigner *auth.JWTSigner) *Services {
@@ -31,5 +33,6 @@ func New(repos Repos, jwtSigner *auth.JWTSigner) *Services {
 		Shots:    NewShotService(repos.Shots),
 		Settings: NewSettingService(repos.Settings),
 		Models:   NewModelService(repos.Models),
+		Credits:  NewCreditPackageService(repos.Credits),
 	}
 }
