@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -218,6 +219,10 @@ func (h *ProjectHandler) AddTeamMember(w http.ResponseWriter, r *http.Request) {
 
 	item, err := h.svc.AddTeamMember(r.Context(), userID, projectID, req.Name, req.Phone, req.Remark)
 	if err != nil {
+		if errors.Is(err, service.ErrNotAllowed) {
+			response.Err(w, http.StatusForbidden, "not_allowed", "not allowed")
+			return
+		}
 		if err.Error() == "project not found" {
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
@@ -246,6 +251,10 @@ func (h *ProjectHandler) DeleteTeamMember(w http.ResponseWriter, r *http.Request
 	}
 
 	if err := h.svc.DeleteTeamMember(r.Context(), userID, projectID, memberUserID); err != nil {
+		if errors.Is(err, service.ErrNotAllowed) {
+			response.Err(w, http.StatusForbidden, "not_allowed", "not allowed")
+			return
+		}
 		if err.Error() == "project not found" || err.Error() == "member not found" {
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
@@ -286,6 +295,10 @@ func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request)
 
 	item, err := h.svc.UpdateTeamMember(r.Context(), userID, projectID, memberUserID, req.Name, req.Remark)
 	if err != nil {
+		if errors.Is(err, service.ErrNotAllowed) {
+			response.Err(w, http.StatusForbidden, "not_allowed", "not allowed")
+			return
+		}
 		if err.Error() == "project not found" || err.Error() == "member not found" {
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return

@@ -386,28 +386,33 @@ func (r *ProjectRepo) AddTeamMember(ctx context.Context, requesterUserID string,
 		_ = tx.Rollback(ctx)
 	}()
 
-	const qCheckOwner = `
-SELECT 1
+	const qCheckAccess = `
+SELECT
+  p.owner_user_id::text,
+  EXISTS (
+    SELECT 1
+    FROM project_members pm
+    WHERE pm.project_id = p.id
+      AND pm.user_id = $1::uuid
+  ) AS is_member
 FROM projects p
-WHERE p.id = $2
+WHERE p.id = $2::uuid
   AND p.deleted_at IS NULL
-  AND (
-    p.owner_user_id = $1::uuid
-    OR EXISTS (
-      SELECT 1
-      FROM project_members pm
-      WHERE pm.project_id = p.id
-        AND pm.user_id = $1::uuid
-        AND pm.role = 'owner'::project_member_role
-    )
-  )
 `
-	var ok int
-	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+	var projectOwnerUserID string
+	var isMember bool
+	if err := tx.QueryRow(ctx, qCheckAccess, requesterUserID, projectID).Scan(&projectOwnerUserID, &isMember); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ProjectTeamMember{}, false, nil
 		}
 		return service.ProjectTeamMember{}, false, err
+	}
+	isOwner := projectOwnerUserID == requesterUserID
+	if !isOwner && !isMember {
+		return service.ProjectTeamMember{}, false, nil
+	}
+	if !isOwner {
+		return service.ProjectTeamMember{}, true, service.ErrNotAllowed
 	}
 
 	const qUpsertUser = `
@@ -451,28 +456,33 @@ func (r *ProjectRepo) DeleteTeamMember(ctx context.Context, requesterUserID stri
 		_ = tx.Rollback(ctx)
 	}()
 
-	const qCheckOwner = `
-SELECT 1
+	const qCheckAccess = `
+SELECT
+  p.owner_user_id::text,
+  EXISTS (
+    SELECT 1
+    FROM project_members pm
+    WHERE pm.project_id = p.id
+      AND pm.user_id = $1::uuid
+  ) AS is_member
 FROM projects p
-WHERE p.id = $2
+WHERE p.id = $2::uuid
   AND p.deleted_at IS NULL
-  AND (
-    p.owner_user_id = $1::uuid
-    OR EXISTS (
-      SELECT 1
-      FROM project_members pm
-      WHERE pm.project_id = p.id
-        AND pm.user_id = $1::uuid
-        AND pm.role = 'owner'::project_member_role
-    )
-  )
 `
-	var ok int
-	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+	var projectOwnerUserID string
+	var isMember bool
+	if err := tx.QueryRow(ctx, qCheckAccess, requesterUserID, projectID).Scan(&projectOwnerUserID, &isMember); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, false, nil
 		}
 		return false, false, err
+	}
+	isOwner := projectOwnerUserID == requesterUserID
+	if !isOwner && !isMember {
+		return false, false, nil
+	}
+	if !isOwner {
+		return true, false, service.ErrNotAllowed
 	}
 
 	const qGetRole = `
@@ -520,28 +530,33 @@ func (r *ProjectRepo) UpdateTeamMember(ctx context.Context, requesterUserID stri
 		_ = tx.Rollback(ctx)
 	}()
 
-	const qCheckOwner = `
-SELECT 1
+	const qCheckAccess = `
+SELECT
+  p.owner_user_id::text,
+  EXISTS (
+    SELECT 1
+    FROM project_members pm
+    WHERE pm.project_id = p.id
+      AND pm.user_id = $1::uuid
+  ) AS is_member
 FROM projects p
-WHERE p.id = $2
+WHERE p.id = $2::uuid
   AND p.deleted_at IS NULL
-  AND (
-    p.owner_user_id = $1::uuid
-    OR EXISTS (
-      SELECT 1
-      FROM project_members pm
-      WHERE pm.project_id = p.id
-        AND pm.user_id = $1::uuid
-        AND pm.role = 'owner'::project_member_role
-    )
-  )
 `
-	var ok int
-	if err := tx.QueryRow(ctx, qCheckOwner, requesterUserID, projectID).Scan(&ok); err != nil {
+	var projectOwnerUserID string
+	var isMember bool
+	if err := tx.QueryRow(ctx, qCheckAccess, requesterUserID, projectID).Scan(&projectOwnerUserID, &isMember); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ProjectTeamMember{}, false, false, nil
 		}
 		return service.ProjectTeamMember{}, false, false, err
+	}
+	isOwner := projectOwnerUserID == requesterUserID
+	if !isOwner && !isMember {
+		return service.ProjectTeamMember{}, false, false, nil
+	}
+	if !isOwner {
+		return service.ProjectTeamMember{}, true, false, service.ErrNotAllowed
 	}
 
 	const q = `

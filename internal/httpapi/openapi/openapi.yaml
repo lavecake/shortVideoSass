@@ -467,7 +467,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/EnvelopeProjectTeamMember"
         "200":
-          $ref: "#/components/responses/BusinessError"
+          description: Error (HTTP 200, code=2 or code=3)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeError"
+              examples:
+                businessError:
+                  value:
+                    code: 2
+                    message: invalid json
+                    data: null
+                notAllowed:
+                  value:
+                    code: 3
+                    message: not allowed
+                    data: null
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -508,6 +523,12 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeProjectTeamMember"
                   - $ref: "#/components/schemas/EnvelopeError"
+              examples:
+                notAllowed:
+                  value:
+                    code: 3
+                    message: not allowed
+                    data: null
         "401":
           $ref: "#/components/responses/Unauthorized"
     delete:
@@ -526,6 +547,12 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
+              examples:
+                notAllowed:
+                  value:
+                    code: 3
+                    message: not allowed
+                    data: null
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1139,6 +1166,17 @@ components:
             message: invalid json
             data: null
 
+    NotAllowed:
+      description: Not Allowed (HTTP 200, code=3)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvelopeError"
+          example:
+            code: 3
+            message: not allowed
+            data: null
+
     BadRequest:
       description: Bad Request
       content:
@@ -1188,6 +1226,7 @@ components:
         code:
           type: integer
           example: 2
+          description: Application error code (1=unauthorized, 2=business error, 3=not allowed).
         message:
           type: string
           example: invalid json

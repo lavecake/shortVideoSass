@@ -9,6 +9,7 @@ const (
 	CodeSuccess         = 0
 	CodeUnauthenticated = 1
 	CodeBusinessError   = 2
+	CodeNotAllowed      = 3
 )
 
 type Envelope[T any] struct {
@@ -37,6 +38,9 @@ func Err(w http.ResponseWriter, status int, code, message string) {
 		appCode = CodeUnauthenticated
 		JSON(w, http.StatusUnauthorized, Envelope[any]{Code: appCode, Message: message, Data: nil})
 		return
+	}
+	if status == http.StatusForbidden || code == "not_allowed" {
+		appCode = CodeNotAllowed
 	}
 	// All non-auth errors return HTTP 200; clients should rely on `code`.
 	JSON(w, http.StatusOK, Envelope[any]{Code: appCode, Message: message, Data: nil})
