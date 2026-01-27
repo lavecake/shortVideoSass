@@ -13,8 +13,14 @@ services:
       JWT_ISSUER: ${JWT_ISSUER:-inspoflow}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-604800}
       AUTO_MIGRATE: "0"
+      # Payments (Alipay)
+      ALIPAY_APP_ID: ${ALIPAY_APP_ID}
+      ALIPAY_GATEWAY_URL: ${ALIPAY_GATEWAY_URL:-https://openapi.alipay.com/gateway.do}
+      ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL}
+      ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL}
+      ALIPAY_PUBLIC_KEY_PEM: ${ALIPAY_PUBLIC_KEY_PEM}
+      ALIPAY_PRIVATE_KEY_PEM: ${ALIPAY_PRIVATE_KEY_PEM}
     # Allow reaching the host machine Postgres via host.docker.internal on Linux too.
     # On macOS/Windows Docker Desktop already provides this hostname.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
