@@ -49,6 +49,25 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'model_type') THEN
     CREATE TYPE model_type AS ENUM ('image', 'video');
   END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_provider') THEN
+    CREATE TYPE payment_provider AS ENUM ('alipay');
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_order_status') THEN
+    CREATE TYPE payment_order_status AS ENUM (
+      'created',
+      'paying',
+      'succeeded',
+      'closed',
+      'failed',
+      'refunded'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_refund_status') THEN
+    CREATE TYPE payment_refund_status AS ENUM ('requested', 'succeeded', 'failed', 'canceled');
+  END IF;
 END $$;
 
 -- Ensure enum value exists for older DBs that already created asset_kind.
@@ -161,6 +180,98 @@ CREATE INDEX IF NOT EXISTS credit_ledger_user_kind_created_idx
 CREATE INDEX IF NOT EXISTS credit_ledger_user_spend_type_created_idx
   ON credit_ledger (user_id, spend_type_code, created_at DESC)
   WHERE kind = 'spend';
+
+CREATE TABLE IF NOT EXISTS payment_orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider payment_provider NOT NULL DEFAULT 'alipay'::payment_provider,
+  status payment_order_status NOT NULL DEFAULT 'created'::payment_order_status,
+  credit_package_id uuid NOT NULL REFERENCES credit_packages(id) ON DELETE RESTRICT,
+  out_trade_no text NOT NULL,
+  amount_fen int NOT NULL CHECK (amount_fen > 0),
+  currency text NOT NULL DEFAULT 'CNY',
+  subject text NOT NULL,
+  body text,
+  client_ip inet,
+  user_agent text,
+  return_url text,
+  notify_url text,
+  provider_trade_no text,
+  provider_buyer_id text,
+  provider_seller_id text,
+  provider_app_id text,
+  provider_request jsonb NOT NULL DEFAULT '{}'::jsonb,
+  provider_response jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  paid_at timestamptz,
+  closed_at timestamptz,
+  UNIQUE (out_trade_no)
+);
+
+CREATE INDEX IF NOT EXISTS payment_orders_user_created_idx
+  ON payment_orders (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS payment_orders_status_created_idx
+  ON payment_orders (status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS payment_orders_package_created_idx
+  ON payment_orders (credit_package_id, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_provider_trade_no_uniq
+  ON payment_orders (provider, provider_trade_no)
+  WHERE provider_trade_no IS NOT NULL AND provider_trade_no <> '';
+
+CREATE TABLE IF NOT EXISTS alipay_notifies (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_order_id uuid REFERENCES payment_orders(id) ON DELETE SET NULL,
+  out_trade_no text NOT NULL,
+  trade_no text,
+  notify_id text,
+  notify_type text,
+  notify_time timestamptz,
+  trade_status text,
+  total_amount_fen int,
+  receipt_amount_fen int,
+  buyer_pay_amount_fen int,
+  seller_id text,
+  buyer_id text,
+  app_id text,
+  sign_type text,
+  sign text,
+  is_signature_valid boolean NOT NULL DEFAULT false,
+  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz,
+  processing_error text
+);
+
+CREATE INDEX IF NOT EXISTS alipay_notifies_out_trade_no_received_idx
+  ON alipay_notifies (out_trade_no, received_at DESC);
+
+CREATE INDEX IF NOT EXISTS alipay_notifies_payment_order_received_idx
+  ON alipay_notifies (payment_order_id, received_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS alipay_notifies_notify_id_uniq
+  ON alipay_notifies (notify_id)
+  WHERE notify_id IS NOT NULL AND notify_id <> '';
+
+CREATE TABLE IF NOT EXISTS payment_refunds (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_order_id uuid NOT NULL REFERENCES payment_orders(id) ON DELETE CASCADE,
+  out_request_no text NOT NULL,
+  refund_amount_fen int NOT NULL CHECK (refund_amount_fen > 0),
+  status payment_refund_status NOT NULL DEFAULT 'requested'::payment_refund_status,
+  provider_refund_response jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  succeeded_at timestamptz,
+  UNIQUE (out_request_no)
+);
+
+CREATE INDEX IF NOT EXISTS payment_refunds_order_created_idx
+  ON payment_refunds (payment_order_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS auth_sms_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -529,6 +640,9 @@ COMMENT ON TYPE asset_kind IS '素材类型枚举：封面/上传文件/设定�
 COMMENT ON TYPE setting_origin IS '设定来源：parsed解析生成、manual手动创建。';
 COMMENT ON TYPE image_source IS '图片来源：generated生成、uploaded上传、reference参考图。';
 COMMENT ON TYPE project_member_role IS '项目成员角色：owner所有者、editor可编辑、viewer只读。';
+COMMENT ON TYPE payment_provider IS '支付渠道枚举（目前仅 alipay；可扩展 wxpay 等）。';
+COMMENT ON TYPE payment_order_status IS '支付订单状态枚举（created创建、paying支付中、succeeded成功、closed已关单、failed失败、refunded已退款）。';
+COMMENT ON TYPE payment_refund_status IS '退款状态枚举（requested申请中、succeeded成功、failed失败、canceled取消）。';
 
 COMMENT ON TABLE project_members IS '项目团队成员/协作权限表（一个项目可有多个成员）。';
 COMMENT ON COLUMN project_members.project_id IS '项目 ID。';
@@ -755,3 +869,64 @@ COMMENT ON COLUMN credit_ledger.idempotency_key IS '幂等键（防止重复记�
 COMMENT ON COLUMN credit_ledger.memo IS '备注（可选，如客服原因/活动说明）。';
 COMMENT ON COLUMN credit_ledger.metadata IS '扩展元数据（JSON：如定价版本/来源渠道/请求信息等）。';
 COMMENT ON COLUMN credit_ledger.created_at IS '创建时间。';
+
+COMMENT ON TABLE payment_orders IS '支付订单（用于积分套餐充值；对接三方支付的业务订单源）。';
+COMMENT ON COLUMN payment_orders.id IS '支付订单ID（UUID）。';
+COMMENT ON COLUMN payment_orders.user_id IS '下单用户ID。';
+COMMENT ON COLUMN payment_orders.provider IS '支付渠道（当前 alipay）。';
+COMMENT ON COLUMN payment_orders.status IS '订单状态。';
+COMMENT ON COLUMN payment_orders.credit_package_id IS '购买的积分套餐ID（credit_packages）。';
+COMMENT ON COLUMN payment_orders.out_trade_no IS '商户订单号（全局唯一；用于支付宝 out_trade_no）。';
+COMMENT ON COLUMN payment_orders.amount_fen IS '订单金额（分；整数，避免浮点误差）。';
+COMMENT ON COLUMN payment_orders.currency IS '币种（默认 CNY）。';
+COMMENT ON COLUMN payment_orders.subject IS '订单标题（用于支付宝展示）。';
+COMMENT ON COLUMN payment_orders.body IS '订单描述（可选）。';
+COMMENT ON COLUMN payment_orders.client_ip IS '客户端IP（可选）。';
+COMMENT ON COLUMN payment_orders.user_agent IS '客户端UA（可选）。';
+COMMENT ON COLUMN payment_orders.return_url IS '同步跳转地址（H5 支付可选；最终结果以异步通知为准）。';
+COMMENT ON COLUMN payment_orders.notify_url IS '异步通知地址（可选；通常使用服务端统一配置）。';
+COMMENT ON COLUMN payment_orders.provider_trade_no IS '三方交易号（支付宝 trade_no；支付成功后才有）。';
+COMMENT ON COLUMN payment_orders.provider_buyer_id IS '三方买家标识（如支付宝 buyer_id，可选）。';
+COMMENT ON COLUMN payment_orders.provider_seller_id IS '三方卖家标识（如支付宝 seller_id，可选）。';
+COMMENT ON COLUMN payment_orders.provider_app_id IS '三方应用ID（如支付宝 app_id，可选）。';
+COMMENT ON COLUMN payment_orders.provider_request IS '创建支付请求参数（JSON，便于审计/排错）。';
+COMMENT ON COLUMN payment_orders.provider_response IS '创建支付响应/回执（JSON，便于审计/排错）。';
+COMMENT ON COLUMN payment_orders.created_at IS '创建时间。';
+COMMENT ON COLUMN payment_orders.updated_at IS '更新时间。';
+COMMENT ON COLUMN payment_orders.expires_at IS '过期时间（超时未支付可据此关单）。';
+COMMENT ON COLUMN payment_orders.paid_at IS '支付成功时间（本系统记录）。';
+COMMENT ON COLUMN payment_orders.closed_at IS '关单时间（本系统记录）。';
+
+COMMENT ON TABLE alipay_notifies IS '支付宝异步通知记录（notify_url 回调原样落库，用于审计、幂等与补单排查）。';
+COMMENT ON COLUMN alipay_notifies.id IS '通知记录ID（UUID）。';
+COMMENT ON COLUMN alipay_notifies.payment_order_id IS '关联的支付订单ID（可为空：异常/未知 out_trade_no 也可落库）。';
+COMMENT ON COLUMN alipay_notifies.out_trade_no IS '商户订单号（支付宝参数 out_trade_no）。';
+COMMENT ON COLUMN alipay_notifies.trade_no IS '支付宝交易号（trade_no）。';
+COMMENT ON COLUMN alipay_notifies.notify_id IS '支付宝通知ID（用于幂等；可能为空）。';
+COMMENT ON COLUMN alipay_notifies.notify_type IS '通知类型（可选）。';
+COMMENT ON COLUMN alipay_notifies.notify_time IS '通知时间（支付宝参数，可能带时区；解析失败可为空）。';
+COMMENT ON COLUMN alipay_notifies.trade_status IS '交易状态（如 TRADE_SUCCESS/TRADE_FINISHED）。';
+COMMENT ON COLUMN alipay_notifies.total_amount_fen IS '订单金额（分；从 total_amount 换算，可选）。';
+COMMENT ON COLUMN alipay_notifies.receipt_amount_fen IS '实收金额（分；可选）。';
+COMMENT ON COLUMN alipay_notifies.buyer_pay_amount_fen IS '买家付款金额（分；可选）。';
+COMMENT ON COLUMN alipay_notifies.seller_id IS '卖家支付宝用户号（可选）。';
+COMMENT ON COLUMN alipay_notifies.buyer_id IS '买家支付宝用户号（可选）。';
+COMMENT ON COLUMN alipay_notifies.app_id IS '支付宝应用ID（可选）。';
+COMMENT ON COLUMN alipay_notifies.sign_type IS '签名类型（如 RSA2）。';
+COMMENT ON COLUMN alipay_notifies.sign IS '签名值。';
+COMMENT ON COLUMN alipay_notifies.is_signature_valid IS '验签是否通过。';
+COMMENT ON COLUMN alipay_notifies.payload IS '完整通知参数（JSON）。';
+COMMENT ON COLUMN alipay_notifies.received_at IS '本系统接收时间。';
+COMMENT ON COLUMN alipay_notifies.processed_at IS '本系统处理完成时间（可选）。';
+COMMENT ON COLUMN alipay_notifies.processing_error IS '处理错误信息（可选）。';
+
+COMMENT ON TABLE payment_refunds IS '退款记录（关联支付订单；用于退款幂等、审计与对账）。';
+COMMENT ON COLUMN payment_refunds.id IS '退款记录ID（UUID）。';
+COMMENT ON COLUMN payment_refunds.payment_order_id IS '关联的支付订单ID。';
+COMMENT ON COLUMN payment_refunds.out_request_no IS '退款请求号（商户侧幂等键；支付宝 out_request_no）。';
+COMMENT ON COLUMN payment_refunds.refund_amount_fen IS '退款金额（分）。';
+COMMENT ON COLUMN payment_refunds.status IS '退款状态。';
+COMMENT ON COLUMN payment_refunds.provider_refund_response IS '三方退款响应（JSON）。';
+COMMENT ON COLUMN payment_refunds.created_at IS '创建时间。';
+COMMENT ON COLUMN payment_refunds.updated_at IS '更新时间。';
+COMMENT ON COLUMN payment_refunds.succeeded_at IS '退款成功时间（本系统记录，可选）。';

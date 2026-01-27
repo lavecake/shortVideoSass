@@ -17,6 +17,7 @@ tags:
   - name: Health
   - name: Config
   - name: Credits
+  - name: Payments
   - name: Auth
   - name: Users
   - name: Projects
@@ -100,6 +101,116 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvelopeCreditPackages"
+
+  /api/v1/payments/alipay/wap/orders:
+    post:
+      tags: [Payments]
+      summary: Create Alipay WAP payment order
+      description: |
+        Creates a payment order for purchasing a credit package, then returns a `payment_url` that the client can redirect to.
+
+        Notes:
+        - Requires auth.
+        - The final payment result must be confirmed via Alipay `notify_url` (server-to-server async notification).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlipayWapOrderRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeCreateAlipayWapOrderResponse"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+
+  /api/v1/payments/alipay/page/orders:
+    post:
+      tags: [Payments]
+      summary: Create Alipay Page payment order (PC Web)
+      description: |
+        Creates a payment order for purchasing a credit package, then returns a `payment_url` for PC web page pay (`alipay.trade.page.pay`).
+
+        Notes:
+        - Requires auth.
+        - The final payment result must be confirmed via Alipay `notify_url` (server-to-server async notification).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlipayPageOrderRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeCreateAlipayPageOrderResponse"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+
+  /api/v1/payments/orders/{outTradeNo}:
+    get:
+      tags: [Payments]
+      summary: Get payment order by out_trade_no
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: outTradeNo
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Merchant out_trade_no
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopePaymentOrder"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/payments/alipay/notify:
+    post:
+      tags: [Payments]
+      summary: Alipay async notification callback (notify_url)
+      description: |
+        Public endpoint for Alipay server-to-server async notifications.
+
+        Notes:
+        - Returns `success` or `failure` in plain text (Alipay requires this).
+        - Do NOT rely on `return_url` to confirm payments.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                success:
+                  value: success
+                failure:
+                  value: failure
 
   /api/v1/auth/sms-codes:
     post:
@@ -1293,6 +1404,159 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CreditPackage"
+
+    CreateAlipayWapOrderRequest:
+      type: object
+      required: [credit_package_id]
+      properties:
+        credit_package_id:
+          type: string
+          description: Credit package UUID
+        return_url:
+          type: string
+          nullable: true
+          description: Optional override return_url for this order.
+
+    CreateAlipayPageOrderRequest:
+      type: object
+      required: [credit_package_id]
+      properties:
+        credit_package_id:
+          type: string
+          description: Credit package UUID
+        return_url:
+          type: string
+          nullable: true
+          description: Optional override return_url for this order.
+
+    PaymentOrder:
+      type: object
+      required:
+        [
+          id,
+          out_trade_no,
+          status,
+          credit_package_id,
+          package_credits,
+          price_yuan,
+          amount_fen,
+          currency,
+          provider,
+          created_at,
+          updated_at,
+          expires_at,
+        ]
+      properties:
+        id:
+          type: string
+          description: Payment order UUID
+        out_trade_no:
+          type: string
+          description: Merchant out_trade_no
+        status:
+          type: string
+          description: Payment order status
+        credit_package_id:
+          type: string
+        package_credits:
+          type: integer
+          description: Credits purchased
+        price_yuan:
+          type: integer
+          description: Package price in yuan
+        amount_fen:
+          type: integer
+          description: Order amount in fen
+        currency:
+          type: string
+          example: CNY
+        provider:
+          type: string
+          example: alipay
+        provider_trade_no:
+          type: string
+          nullable: true
+          description: Alipay trade_no (present after paid)
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateAlipayWapOrderResponse:
+      type: object
+      required: [order, payment_url]
+      properties:
+        order:
+          $ref: "#/components/schemas/PaymentOrder"
+        payment_url:
+          type: string
+          description: Alipay gateway URL for redirecting the user to pay.
+
+    CreateAlipayPageOrderResponse:
+      type: object
+      required: [order, payment_url]
+      properties:
+        order:
+          $ref: "#/components/schemas/PaymentOrder"
+        payment_url:
+          type: string
+          description: Alipay gateway URL for redirecting the user to pay (PC Web).
+
+    EnvelopeCreateAlipayWapOrderResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/CreateAlipayWapOrderResponse"
+
+    EnvelopeCreateAlipayPageOrderResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/CreateAlipayPageOrderResponse"
+
+    EnvelopePaymentOrder:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: object
+          required: [order]
+          properties:
+            order:
+              $ref: "#/components/schemas/PaymentOrder"
 
     RequestSMSCodeRequest:
       type: object

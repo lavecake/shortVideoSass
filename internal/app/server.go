@@ -36,7 +36,7 @@ func NewServer(ctx context.Context) (*http.Server, func(), error) {
 	}
 
 	repos := postgres.New(pool)
-	services := service.New(repos, jwtSigner)
+	services := service.New(repos, jwtSigner, cfg)
 
 	handler := httpapi.NewRouter(services, jwtSigner)
 
@@ -58,4 +58,3 @@ func NewServer(ctx context.Context) (*http.Server, func(), error) {
 
 	return srv, cleanup, nil
 }
-

@@ -15,6 +15,7 @@ type Repos struct {
 	Settings *SettingRepo
 	Models   *ModelRepo
 	Credits  *CreditPackageRepo
+	Payments *PaymentRepo
 }
 
 func New(pool *pgxpool.Pool) service.Repos {
@@ -26,6 +27,7 @@ func New(pool *pgxpool.Pool) service.Repos {
 	settings := &SettingRepo{pool: pool}
 	models := &ModelRepo{pool: pool}
 	credits := &CreditPackageRepo{pool: pool}
+	payments := &PaymentRepo{pool: pool}
 
 	return service.Repos{
 		Users:    users,
@@ -36,5 +38,6 @@ func New(pool *pgxpool.Pool) service.Repos {
 		Settings: settings,
 		Models:   models,
 		Credits:  credits,
+		Payments: payments,
 	}
 }

@@ -1,6 +1,9 @@
 package service
 
-import "inspoflow/internal/auth"
+import (
+	"inspoflow/internal/auth"
+	"inspoflow/internal/config"
+)
 
 type Services struct {
 	Auth     *AuthService
@@ -11,6 +14,7 @@ type Services struct {
 	Settings *SettingService
 	Models   *ModelService
 	Credits  *CreditPackageService
+	Payments *PaymentsService
 }
 
 type Repos struct {
@@ -22,9 +26,10 @@ type Repos struct {
 	Settings SettingRepo
 	Models   ModelRepo
 	Credits  CreditPackageRepo
+	Payments PaymentRepo
 }
 
-func New(repos Repos, jwtSigner *auth.JWTSigner) *Services {
+func New(repos Repos, jwtSigner *auth.JWTSigner, cfg config.Config) *Services {
 	return &Services{
 		Auth:     NewAuthService(repos.Users, repos.SMSCodes, jwtSigner),
 		Users:    NewUserService(repos.Users),
@@ -34,5 +39,13 @@ func New(repos Repos, jwtSigner *auth.JWTSigner) *Services {
 		Settings: NewSettingService(repos.Settings),
 		Models:   NewModelService(repos.Models),
 		Credits:  NewCreditPackageService(repos.Credits),
+		Payments: NewPaymentsService(repos.Payments, AlipayConfig{
+			AppID:         cfg.Alipay.AppID,
+			PrivateKeyPEM: cfg.Alipay.PrivateKeyPEM,
+			PublicKeyPEM:  cfg.Alipay.PublicKeyPEM,
+			GatewayURL:    cfg.Alipay.GatewayURL,
+			NotifyURL:     cfg.Alipay.NotifyURL,
+			ReturnURL:     cfg.Alipay.ReturnURL,
+		}),
 	}
 }

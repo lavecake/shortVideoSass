@@ -3,8 +3,18 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
+
+type AlipayConfig struct {
+	AppID         string
+	PrivateKeyPEM string
+	PublicKeyPEM  string
+	GatewayURL    string
+	NotifyURL     string
+	ReturnURL     string
+}
 
 type Config struct {
 	HTTPAddr    string
@@ -15,6 +25,8 @@ type Config struct {
 	JWTTTL    time.Duration
 
 	AutoMigrate bool
+
+	Alipay AlipayConfig
 }
 
 func FromEnv() Config {
@@ -27,7 +39,40 @@ func FromEnv() Config {
 		JWTIssuer:   getenv("JWT_ISSUER", "inspoflow"),
 		JWTTTL:      time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,
 		AutoMigrate: getenvBool("AUTO_MIGRATE", false),
+		Alipay: AlipayConfig{
+			AppID:         os.Getenv("ALIPAY_APP_ID"),
+			GatewayURL:    getenv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),
+			NotifyURL:     os.Getenv("ALIPAY_NOTIFY_URL"),
+			ReturnURL:     os.Getenv("ALIPAY_RETURN_URL"),
+			PublicKeyPEM:  pemFromEnv("ALIPAY_PUBLIC_KEY_PEM"),
+			PrivateKeyPEM: pemFromEnv("ALIPAY_PRIVATE_KEY_PEM"),
+		},
 	}
+}
+
+func expandEscapedNewlines(v string) string {
+	if v == "" {
+		return ""
+	}
+	return strings.ReplaceAll(v, `\n`, "\n")
+}
+
+func pemFromEnv(key string) string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return ""
+	}
+
+	v = expandEscapedNewlines(v)
+	if strings.Contains(v, "-----BEGIN") {
+		return v
+	}
+
+	b, err := os.ReadFile(v)
+	if err != nil {
+		return v
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func getenv(key, fallback string) string {

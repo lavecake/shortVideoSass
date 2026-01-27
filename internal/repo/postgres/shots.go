@@ -901,7 +901,7 @@ RETURNING
 `
 	var job service.ShotImageJob
 	var createdAt time.Time
-	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, modelID, promptOriginal, promptPolished, outputCount, params).Scan(
+	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, modelID, promptOriginal, promptPolished, outputCount, jsonbParam(params)).Scan(
 		&job.ID,
 		&job.Status,
 		&job.ModelID,
@@ -1037,7 +1037,7 @@ RETURNING
 `
 	var job service.ShotVideoJob
 	var createdAt time.Time
-	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params).Scan(
+	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, jsonbParam(params)).Scan(
 		&job.ID,
 		&job.Status,
 		&job.Mode,

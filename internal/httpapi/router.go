@@ -27,9 +27,11 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	settingHandler := handlers.NewSettingHandler(svcs.Settings)
 	configHandler := handlers.NewConfigHandler(svcs.Models)
 	creditPackageHandler := handlers.NewCreditPackageHandler(svcs.Credits)
+	paymentHandler := handlers.NewPaymentHandler(svcs.Payments)
 
 	mux.HandleFunc("GET "+apiV1Prefix+"/config", configHandler.V1Config)
 	mux.HandleFunc("GET "+apiV1Prefix+"/credit-packages", creditPackageHandler.V1ListActive)
+	mux.HandleFunc("POST "+apiV1Prefix+"/payments/alipay/notify", paymentHandler.V1AlipayNotify)
 
 	// Auth (public)
 	// POST /api/v1/auth/sms-codes: request a verification code (SMS send integration is TODO).
@@ -42,6 +44,11 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("GET "+apiV1Prefix+"/users/me/credit-ledger", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.ListCreditLedger)))
 	mux.Handle("PATCH "+apiV1Prefix+"/users/me", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.PatchMe)))
 	mux.Handle("PUT "+apiV1Prefix+"/users/me/password", middleware.RequireAuth(jwtSigner, http.HandlerFunc(userHandler.PutPassword)))
+
+	// Payments (protected)
+	mux.Handle("POST "+apiV1Prefix+"/payments/alipay/wap/orders", middleware.RequireAuth(jwtSigner, http.HandlerFunc(paymentHandler.V1CreateAlipayWapOrder)))
+	mux.Handle("POST "+apiV1Prefix+"/payments/alipay/page/orders", middleware.RequireAuth(jwtSigner, http.HandlerFunc(paymentHandler.V1CreateAlipayPageOrder)))
+	mux.Handle("GET "+apiV1Prefix+"/payments/orders/{outTradeNo}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(paymentHandler.V1GetOrderByOutTradeNo)))
 
 	// Projects (protected)
 	mux.Handle("GET "+apiV1Prefix+"/projects", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.List)))
