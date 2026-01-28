@@ -309,6 +309,14 @@ func (s *PaymentsService) HandleAlipayNotify(ctx context.Context, form url.Value
 	buyerPayAmountFen := parseOptionalYuanFen(form.Get("buyer_pay_amount"))
 
 	canonical := alipayCanonicalStringFromValues(form, map[string]bool{"sign": true, "sign_type": true})
+	log.Printf(
+		"alipay_notify signature_debug out_trade_no=%s notify_id=%s sign_type=%s canonical=%q sign=%q",
+		outTradeNo,
+		notifyID,
+		signType,
+		canonical,
+		sign,
+	)
 	isSignatureValid := signType == "RSA2" && alipayVerifyRSA2(s.alipaySigner.publicKey, canonical, sign)
 
 	payload, _ := json.Marshal(form)
