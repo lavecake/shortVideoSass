@@ -119,7 +119,7 @@ SET
   updated_at = now()
 WHERE out_trade_no = $1
 `
-	_, err := r.pool.Exec(ctx, q, outTradeNo, providerResponse, queriedAt)
+	_, err := r.pool.Exec(ctx, q, outTradeNo, jsonbParam(providerResponse), queriedAt)
 	return err
 }
 
@@ -329,7 +329,7 @@ SET
   updated_at = now()
 WHERE id = $1::uuid
 `
-	_, err := r.pool.Exec(ctx, q, orderID, providerRequest, paymentURL, tradeType)
+	_, err := r.pool.Exec(ctx, q, orderID, jsonbParam(providerRequest), paymentURL, tradeType)
 	return err
 }
 
@@ -493,7 +493,7 @@ RETURNING id::text
 		n.SignType,
 		n.Sign,
 		n.IsSignatureValid,
-		n.Payload,
+		jsonbParam(n.Payload),
 	).Scan(&id); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.TrimSpace(n.NotifyID) != "" {
@@ -620,7 +620,7 @@ UPDATE users
 SET credits_balance = credits_balance + $2
 WHERE id = $1::uuid AND EXISTS (SELECT 1 FROM ins)
 `
-	cmd, err := tx.Exec(ctx, qCredit, userID, packageCredits, idempotencyKey, memo, meta)
+	cmd, err := tx.Exec(ctx, qCredit, userID, packageCredits, idempotencyKey, memo, jsonbBytesParam(meta))
 	if err != nil {
 		return false, err
 	}
