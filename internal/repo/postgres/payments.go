@@ -19,6 +19,129 @@ type PaymentRepo struct {
 	pool *pgxpool.Pool
 }
 
+func (r *PaymentRepo) ListPendingOrdersForAlipayReconcile(ctx context.Context, limit int, minAge time.Duration) ([]service.PaymentOrder, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if minAge <= 0 {
+		minAge = 2 * time.Minute
+	}
+
+	const q = `
+SELECT
+  po.id::text,
+  po.user_id::text,
+  po.provider::text,
+  po.status::text,
+  po.credit_package_id::text,
+  po.out_trade_no,
+  po.amount_fen,
+  po.currency,
+  po.subject,
+  po.provider_trade_no,
+  cp.credits,
+  cp.price_yuan,
+  po.created_at,
+  po.updated_at,
+  coalesce(po.expires_at, po.created_at + interval '30 minute'),
+  po.paid_at,
+  po.closed_at
+FROM payment_orders po
+JOIN credit_packages cp ON cp.id = po.credit_package_id
+WHERE po.provider = 'alipay'::payment_provider
+  AND po.status IN ('created'::payment_order_status, 'paying'::payment_order_status)
+  AND po.created_at <= now() - ($2::int * interval '1 second')
+  -- We intentionally do NOT filter by expires_at here:
+  -- if the user paid but notify was missed, the order may already be "expired" locally
+  -- while the trade is still success at Alipay. We'll confirm via alipay.trade.query.
+  AND po.created_at >= now() - interval '7 day'
+ORDER BY po.created_at ASC, po.id ASC
+LIMIT $1
+`
+	rows, err := r.pool.Query(ctx, q, limit, int(minAge.Seconds()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]service.PaymentOrder, 0, limit)
+	for rows.Next() {
+		var o service.PaymentOrder
+		var createdAt time.Time
+		var updatedAt time.Time
+		var expiresAt time.Time
+		if err := rows.Scan(
+			&o.ID,
+			&o.UserID,
+			&o.Provider,
+			&o.Status,
+			&o.CreditPackageID,
+			&o.OutTradeNo,
+			&o.AmountFen,
+			&o.Currency,
+			&o.Subject,
+			&o.ProviderTradeNo,
+			&o.PackageCredits,
+			&o.PackagePriceYuan,
+			&createdAt,
+			&updatedAt,
+			&expiresAt,
+			&o.PaidAt,
+			&o.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		o.CreatedAt = createdAt
+		o.UpdatedAt = updatedAt
+		o.ExpiresAt = expiresAt
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func (r *PaymentRepo) SetOrderAlipayTradeQueryResponse(ctx context.Context, outTradeNo string, providerResponse json.RawMessage, queriedAt time.Time) error {
+	outTradeNo = strings.TrimSpace(outTradeNo)
+	if outTradeNo == "" {
+		return errors.New("out_trade_no is required")
+	}
+	if len(providerResponse) == 0 {
+		providerResponse = json.RawMessage(`{}`)
+	}
+
+	const q = `
+UPDATE payment_orders
+SET
+  provider_response = coalesce(provider_response, '{}'::jsonb)
+    || jsonb_build_object('alipay_trade_query_response', $2::jsonb, 'alipay_trade_query_at', $3::timestamptz),
+  updated_at = now()
+WHERE out_trade_no = $1
+`
+	_, err := r.pool.Exec(ctx, q, outTradeNo, providerResponse, queriedAt)
+	return err
+}
+
+func (r *PaymentRepo) MarkOrderClosedByOutTradeNo(ctx context.Context, outTradeNo string, closedAt time.Time) error {
+	outTradeNo = strings.TrimSpace(outTradeNo)
+	if outTradeNo == "" {
+		return errors.New("out_trade_no is required")
+	}
+
+	const q = `
+UPDATE payment_orders
+SET
+  status = 'closed'::payment_order_status,
+  closed_at = coalesce(closed_at, $2::timestamptz),
+  updated_at = now()
+WHERE out_trade_no = $1
+  AND status IN ('created'::payment_order_status, 'paying'::payment_order_status)
+`
+	_, err := r.pool.Exec(ctx, q, outTradeNo, closedAt)
+	return err
+}
+
 func (r *PaymentRepo) CreateCreditPackageTopupOrder(
 	ctx context.Context,
 	userID string,

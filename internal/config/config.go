@@ -14,6 +14,10 @@ type AlipayConfig struct {
 	GatewayURL    string
 	NotifyURL     string
 	ReturnURL     string
+
+	ReconcileEnabled  bool
+	ReconcileInterval time.Duration
+	ReconcileLimit    int
 }
 
 type Config struct {
@@ -40,12 +44,15 @@ func FromEnv() Config {
 		JWTTTL:      time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,
 		AutoMigrate: getenvBool("AUTO_MIGRATE", false),
 		Alipay: AlipayConfig{
-			AppID:         os.Getenv("ALIPAY_APP_ID"),
-			GatewayURL:    getenv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),
-			NotifyURL:     os.Getenv("ALIPAY_NOTIFY_URL"),
-			ReturnURL:     os.Getenv("ALIPAY_RETURN_URL"),
-			PublicKeyPEM:  pemFromEnv("ALIPAY_PUBLIC_KEY_PEM"),
-			PrivateKeyPEM: pemFromEnv("ALIPAY_PRIVATE_KEY_PEM"),
+			AppID:             os.Getenv("ALIPAY_APP_ID"),
+			GatewayURL:        getenv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),
+			NotifyURL:         os.Getenv("ALIPAY_NOTIFY_URL"),
+			ReturnURL:         os.Getenv("ALIPAY_RETURN_URL"),
+			PublicKeyPEM:      pemFromEnv("ALIPAY_PUBLIC_KEY_PEM"),
+			PrivateKeyPEM:     pemFromEnv("ALIPAY_PRIVATE_KEY_PEM"),
+			ReconcileEnabled:  getenvBool("ALIPAY_RECONCILE_ENABLED", false),
+			ReconcileInterval: time.Duration(getenvInt("ALIPAY_RECONCILE_INTERVAL_SECONDS", 60)) * time.Second,
+			ReconcileLimit:    getenvInt("ALIPAY_RECONCILE_LIMIT", 10),
 		},
 	}
 }

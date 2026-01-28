@@ -33,6 +33,10 @@ type AlipayConfig struct {
 	GatewayURL    string
 	NotifyURL     string
 	ReturnURL     string
+
+	ReconcileEnabled  bool
+	ReconcileInterval time.Duration
+	ReconcileLimit    int
 }
 
 type AlipayNotifyRecord struct {
@@ -83,6 +87,10 @@ type PaymentRepo interface {
 		totalAmountFen int,
 		paidAt *time.Time,
 	) (credited bool, err error)
+
+	ListPendingOrdersForAlipayReconcile(ctx context.Context, limit int, minAge time.Duration) ([]PaymentOrder, error)
+	SetOrderAlipayTradeQueryResponse(ctx context.Context, outTradeNo string, providerResponse json.RawMessage, queriedAt time.Time) error
+	MarkOrderClosedByOutTradeNo(ctx context.Context, outTradeNo string, closedAt time.Time) error
 }
 
 type CreateAlipayWapOrderResult struct {

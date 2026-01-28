@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -158,18 +159,53 @@ func (h *PaymentHandler) V1AlipayNotify(w http.ResponseWriter, r *http.Request) 
 	// Alipay requires plain text body: "success" or "failure".
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
+	start := time.Now()
+
 	if err := r.ParseForm(); err != nil {
+		log.Printf("alipay_notify parse_form_failed remote=%s err=%v", strings.TrimSpace(r.RemoteAddr), err)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("failure"))
 		return
 	}
 
+	outTradeNo := strings.TrimSpace(r.PostForm.Get("out_trade_no"))
+	tradeNo := strings.TrimSpace(r.PostForm.Get("trade_no"))
+	notifyID := strings.TrimSpace(r.PostForm.Get("notify_id"))
+	tradeStatus := strings.TrimSpace(r.PostForm.Get("trade_status"))
+	appID := strings.TrimSpace(r.PostForm.Get("app_id"))
+	signType := strings.TrimSpace(r.PostForm.Get("sign_type"))
+	log.Printf(
+		"alipay_notify received remote=%s out_trade_no=%s trade_status=%s notify_id=%s trade_no=%s app_id=%s sign_type=%s",
+		strings.TrimSpace(r.RemoteAddr),
+		outTradeNo,
+		tradeStatus,
+		notifyID,
+		tradeNo,
+		appID,
+		signType,
+	)
+
 	res, err := h.svc.HandleAlipayNotify(r.Context(), r.PostForm)
 	if err != nil {
+		log.Printf(
+			"alipay_notify handle_failed out_trade_no=%s notify_id=%s err=%v took=%s",
+			outTradeNo,
+			notifyID,
+			err,
+			time.Since(start),
+		)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("failure"))
 		return
 	}
+
+	log.Printf(
+		"alipay_notify done ack=%s out_trade_no=%s notify_id=%s took=%s",
+		res.Ack,
+		outTradeNo,
+		notifyID,
+		time.Since(start),
+	)
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(res.Ack))

@@ -40,12 +40,15 @@ func New(repos Repos, jwtSigner *auth.JWTSigner, cfg config.Config) *Services {
 		Models:   NewModelService(repos.Models),
 		Credits:  NewCreditPackageService(repos.Credits),
 		Payments: NewPaymentsService(repos.Payments, AlipayConfig{
-			AppID:         cfg.Alipay.AppID,
-			PrivateKeyPEM: cfg.Alipay.PrivateKeyPEM,
-			PublicKeyPEM:  cfg.Alipay.PublicKeyPEM,
-			GatewayURL:    cfg.Alipay.GatewayURL,
-			NotifyURL:     cfg.Alipay.NotifyURL,
-			ReturnURL:     cfg.Alipay.ReturnURL,
+			AppID:             cfg.Alipay.AppID,
+			PrivateKeyPEM:     cfg.Alipay.PrivateKeyPEM,
+			PublicKeyPEM:      cfg.Alipay.PublicKeyPEM,
+			GatewayURL:        cfg.Alipay.GatewayURL,
+			NotifyURL:         cfg.Alipay.NotifyURL,
+			ReturnURL:         cfg.Alipay.ReturnURL,
+			ReconcileEnabled:  cfg.Alipay.ReconcileEnabled,
+			ReconcileInterval: cfg.Alipay.ReconcileInterval,
+			ReconcileLimit:    cfg.Alipay.ReconcileLimit,
 		}),
 	}
 }

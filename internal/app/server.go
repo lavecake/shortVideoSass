@@ -40,6 +40,8 @@ func NewServer(ctx context.Context) (*http.Server, func(), error) {
 
 	handler := httpapi.NewRouter(services, jwtSigner)
 
+	go services.Payments.RunAlipayReconcileLoop(ctx)
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
