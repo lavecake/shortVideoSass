@@ -232,7 +232,7 @@ func (s *PaymentsService) buildAlipayPaymentURL(tradeType string, order PaymentO
 		"version":     "1.0",
 		"notify_url":  strings.TrimSpace(notifyURL),
 		"biz_content": string(bizContentJSON),
-		"qr_pay_mode": "0",
+		"qr_pay_mode": "3",
 	}
 	if v := strings.TrimSpace(returnURL); v != "" {
 		params["return_url"] = v
