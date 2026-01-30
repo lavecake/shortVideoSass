@@ -563,10 +563,10 @@ WHERE p.id = $2::uuid
 WITH updated AS (
   UPDATE project_members pm
   SET
-    name = CASE WHEN $4::text IS NULL THEN pm.name ELSE NULLIF($4::text, '') END,
-    remark = CASE WHEN $5::text IS NULL THEN pm.remark ELSE NULLIF($5::text, '') END
-  WHERE pm.project_id = $2::uuid
-    AND pm.user_id = $3::uuid
+    name = CASE WHEN $3::text IS NULL THEN pm.name ELSE NULLIF($3::text, '') END,
+    remark = CASE WHEN $4::text IS NULL THEN pm.remark ELSE NULLIF($4::text, '') END
+  WHERE pm.project_id = $1::uuid
+    AND pm.user_id = $2::uuid
   RETURNING pm.user_id, pm.role, coalesce(pm.name, '') AS name, coalesce(pm.remark, '') AS remark, pm.created_at
 )
 SELECT
@@ -581,7 +581,7 @@ JOIN users u ON u.id = updated.user_id
 `
 	var m service.ProjectTeamMember
 	var createdAt time.Time
-	if err := tx.QueryRow(ctx, q, requesterUserID, projectID, memberUserID, name, remark).Scan(
+	if err := tx.QueryRow(ctx, q, projectID, memberUserID, name, remark).Scan(
 		&m.UserID, &m.Phone, &m.Role, &m.Name, &m.Remark, &createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
