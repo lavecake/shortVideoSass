@@ -1,37 +1,18 @@
 [
   {
-    "type": "image",
-    "provider": "openai",
-    "code": "gpt-image-1",
-    "display_name": "OpenAI GPT-Image-1",
-    "is_active": true
-  },
-  {
-    "type": "image",
+    "type": "images",
     "provider": "jimeng",
-    "code": "jimeng-2.0",
-    "display_name": "即梦 2.0",
+    "code": "jimeng_t2i_v40",
+    "display_name": "即梦图片生成",
+    "max_concurrency": 5,
     "is_active": true
   },
   {
-    "type": "image",
+    "type": "videos",
     "provider": "jimeng",
-    "code": "jimeng-2.1",
-    "display_name": "即梦 2.1",
+    "code": "jimeng_ti2v_v30_pro",
+    "display_name": "即梦视频生成",
+    "max_concurrency": 5,
     "is_active": true
-  },
-  {
-    "type": "image",
-    "provider": "deepseek",
-    "code": "deepseek-chat",
-    "display_name": "DeepSeek Chat（文本模型占位）",
-    "is_active": false
-  },
-  {
-    "type": "image",
-    "provider": "deepseek",
-    "code": "deepseek-reasoner",
-    "display_name": "DeepSeek Reasoner（文本模型占位）",
-    "is_active": false
   }
 ]

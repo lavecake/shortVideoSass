@@ -56,7 +56,7 @@ SELECT 1
 FROM models m
 WHERE m.id = $1::uuid
   AND m.is_active = true
-  AND m.type = 'image'::model_type
+  AND m.type = 'images'::model_type
 `
 	if err := tx.QueryRow(ctx, qModelOK, modelID).Scan(&ok); err != nil {
 		var pgErr *pgconn.PgError

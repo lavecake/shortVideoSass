@@ -49,12 +49,13 @@ func (o *OptionalBool) UnmarshalJSON(b []byte) error {
 }
 
 type SeedModel struct {
-	Type        string         `json:"type"`
-	Provider    string         `json:"provider"`
-	Code        string         `json:"code"`
-	DisplayName string         `json:"display_name"`
-	Token       OptionalString `json:"token"`
-	IsActive    OptionalBool   `json:"is_active"`
+	Type           string         `json:"type"`
+	Provider       string         `json:"provider"`
+	Code           string         `json:"code"`
+	DisplayName    string         `json:"display_name"`
+	Token          OptionalString `json:"token"`
+	MaxConcurrency *int           `json:"max_concurrency"`
+	IsActive       OptionalBool   `json:"is_active"`
 }
 
 func (m *SeedModel) Normalize() {
@@ -66,9 +67,9 @@ func (m *SeedModel) Normalize() {
 
 func (m SeedModel) Validate() error {
 	switch m.Type {
-	case "image", "video":
+	case "images", "videos":
 	default:
-		return fmt.Errorf("invalid type %q (must be image|video)", m.Type)
+		return fmt.Errorf("invalid type %q (must be images|videos)", m.Type)
 	}
 	if strings.TrimSpace(m.Provider) == "" {
 		return fmt.Errorf("provider is required")
@@ -78,6 +79,9 @@ func (m SeedModel) Validate() error {
 	}
 	if strings.TrimSpace(m.DisplayName) == "" {
 		return fmt.Errorf("display_name is required")
+	}
+	if m.MaxConcurrency != nil && *m.MaxConcurrency <= 0 {
+		return fmt.Errorf("max_concurrency must be > 0")
 	}
 	return nil
 }
@@ -119,6 +123,10 @@ func main() {
 		if err := items[i].Validate(); err != nil {
 			fatalf("invalid models[%d]: %v", i, err)
 		}
+		if items[i].MaxConcurrency == nil {
+			v := 1
+			items[i].MaxConcurrency = &v
+		}
 		if !items[i].IsActive.Set {
 			items[i].IsActive.Set = true
 			items[i].IsActive.Value = true
@@ -127,8 +135,8 @@ func main() {
 
 	if dryRun {
 		for _, m := range items {
-			fmt.Printf("upsert models: type=%s provider=%s code=%s display_name=%s is_active=%t token_set=%t\n",
-				m.Type, m.Provider, m.Code, m.DisplayName, m.IsActive.Value, m.Token.Set)
+			fmt.Printf("upsert models: type=%s provider=%s code=%s display_name=%s max_concurrency=%d is_active=%t token_set=%t\n",
+				m.Type, m.Provider, m.Code, m.DisplayName, *m.MaxConcurrency, m.IsActive.Value, m.Token.Set)
 		}
 		return
 	}
@@ -153,6 +161,15 @@ func main() {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Clean old model rows first so the seed file becomes the single source of truth.
+	// This avoids stale models that are no longer present in db/seeds/models.json.
+	//
+	// Note: FKs referencing models use ON DELETE SET NULL, so historical jobs/settings
+	// remain, but their model_id/preferred_model_id may become null.
+	if _, err := tx.Exec(ctx, `DELETE FROM models`); err != nil {
+		fatalf("clear models: %v", err)
+	}
+
 	for _, m := range items {
 		if err := upsertModel(ctx, tx, m); err != nil {
 			fatalf("upsert model provider=%s code=%s: %v", m.Provider, m.Code, err)
@@ -169,27 +186,29 @@ func main() {
 func upsertModel(ctx context.Context, tx pgx.Tx, m SeedModel) error {
 	if m.Token.Set {
 		const q = `
-INSERT INTO models (type, provider, code, display_name, token, is_active)
-VALUES ($1::model_type, $2, $3, $4, $5, $6)
+INSERT INTO models (type, provider, code, display_name, token, max_concurrency, is_active)
+VALUES ($1::model_type, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (provider, code) DO UPDATE
 SET type = EXCLUDED.type,
     display_name = EXCLUDED.display_name,
     token = EXCLUDED.token,
+    max_concurrency = EXCLUDED.max_concurrency,
     is_active = EXCLUDED.is_active
 `
-		_, err := tx.Exec(ctx, q, m.Type, m.Provider, m.Code, m.DisplayName, m.Token.Value, m.IsActive.Value)
+		_, err := tx.Exec(ctx, q, m.Type, m.Provider, m.Code, m.DisplayName, m.Token.Value, *m.MaxConcurrency, m.IsActive.Value)
 		return err
 	}
 
 	const q = `
-INSERT INTO models (type, provider, code, display_name, is_active)
-VALUES ($1::model_type, $2, $3, $4, $5)
+INSERT INTO models (type, provider, code, display_name, max_concurrency, is_active)
+VALUES ($1::model_type, $2, $3, $4, $5, $6)
 ON CONFLICT (provider, code) DO UPDATE
 SET type = EXCLUDED.type,
     display_name = EXCLUDED.display_name,
+    max_concurrency = EXCLUDED.max_concurrency,
     is_active = EXCLUDED.is_active
 `
-	_, err := tx.Exec(ctx, q, m.Type, m.Provider, m.Code, m.DisplayName, m.IsActive.Value)
+	_, err := tx.Exec(ctx, q, m.Type, m.Provider, m.Code, m.DisplayName, *m.MaxConcurrency, m.IsActive.Value)
 	return err
 }
 

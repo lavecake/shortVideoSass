@@ -224,3 +224,11 @@ bash scripts/migrate-db.sh --local
 # 使用 docker compose 里的 db 容器执行
 bash scripts/migrate-db.sh --docker
 ```
+
+最近新增（2026-01-31）：
+- `db/migrations/20260131_01_models_max_concurrency.sql`：为网关 worker 添加 `models.max_concurrency`（按模型配置并发）
+- `db/migrations/20260131_02_jobs_queued_indexes.sql`：为 `*_jobs` 的 `status=queued` 轮询加索引（提高网关抢占/轮询性能）
+- `db/migrations/20260131_03_model_type_images_videos.sql`：把 `model_type` 枚举值从 `image/video` 迁移为 `images/videos`
+
+说明：
+- 网关/任务执行器已拆分到独立目录（例如 `InspoFlow-Job`）；本仓库主要负责 API + 数据库 schema/migrations。

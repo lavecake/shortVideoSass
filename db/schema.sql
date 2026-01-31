@@ -47,7 +47,7 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'model_type') THEN
-    CREATE TYPE model_type AS ENUM ('image', 'video');
+    CREATE TYPE model_type AS ENUM ('images', 'videos');
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_provider') THEN
@@ -67,6 +67,41 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_refund_status') THEN
     CREATE TYPE payment_refund_status AS ENUM ('requested', 'succeeded', 'failed', 'canceled');
+  END IF;
+END $$;
+
+-- Backward-compatible migration: rename old enum labels (image/video) -> (images/videos).
+-- Note: Some older DBs may have the original labels created from previous schema versions.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'model_type') THEN
+    IF EXISTS (
+      SELECT 1
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typname = 'model_type' AND e.enumlabel = 'image'
+    ) AND NOT EXISTS (
+      SELECT 1
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typname = 'model_type' AND e.enumlabel = 'images'
+    ) THEN
+      ALTER TYPE model_type RENAME VALUE 'image' TO 'images';
+    END IF;
+
+    IF EXISTS (
+      SELECT 1
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typname = 'model_type' AND e.enumlabel = 'video'
+    ) AND NOT EXISTS (
+      SELECT 1
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typname = 'model_type' AND e.enumlabel = 'videos'
+    ) THEN
+      ALTER TYPE model_type RENAME VALUE 'video' TO 'videos';
+    END IF;
   END IF;
 END $$;
 
@@ -293,6 +328,7 @@ CREATE TABLE IF NOT EXISTS models (
   code text NOT NULL,
   display_name text NOT NULL,
   token text,
+  max_concurrency int NOT NULL DEFAULT 1,
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (provider, code)
@@ -300,6 +336,22 @@ CREATE TABLE IF NOT EXISTS models (
 
 ALTER TABLE models
   ADD COLUMN IF NOT EXISTS token text;
+
+ALTER TABLE models
+  ADD COLUMN IF NOT EXISTS max_concurrency int NOT NULL DEFAULT 1;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'models_max_concurrency_positive_chk'
+  ) THEN
+    ALTER TABLE models
+      ADD CONSTRAINT models_max_concurrency_positive_chk
+      CHECK (max_concurrency > 0);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS models_type_active_idx
   ON models (type, is_active);
@@ -451,6 +503,10 @@ CREATE TABLE IF NOT EXISTS setting_generation_jobs (
 CREATE INDEX IF NOT EXISTS setting_generation_jobs_setting_created_idx
   ON setting_generation_jobs (setting_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS setting_generation_jobs_status_created_idx
+  ON setting_generation_jobs (status, created_at ASC)
+  WHERE status = 'queued'::job_status;
+
 CREATE TABLE IF NOT EXISTS setting_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   setting_id uuid NOT NULL REFERENCES settings(id) ON DELETE CASCADE,
@@ -538,6 +594,10 @@ CREATE TABLE IF NOT EXISTS shot_image_jobs (
 CREATE INDEX IF NOT EXISTS shot_image_jobs_shot_created_idx
   ON shot_image_jobs (shot_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS shot_image_jobs_status_created_idx
+  ON shot_image_jobs (status, created_at ASC)
+  WHERE status = 'queued'::job_status;
+
 CREATE TABLE IF NOT EXISTS shot_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
@@ -569,6 +629,10 @@ CREATE TABLE IF NOT EXISTS shot_video_jobs (
 
 CREATE INDEX IF NOT EXISTS shot_video_jobs_shot_created_idx
   ON shot_video_jobs (shot_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS shot_video_jobs_status_created_idx
+  ON shot_video_jobs (status, created_at ASC)
+  WHERE status = 'queued'::job_status;
 
 CREATE TABLE IF NOT EXISTS shot_videos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -653,7 +717,7 @@ COMMENT ON COLUMN project_members.name IS '成员名称（用于项目团队内�
 COMMENT ON COLUMN project_members.remark IS '成员备注（可选，如职位/说明）。';
 COMMENT ON TYPE shot_status IS '分镜制作状态：not_started未开始、in_progress制作中、done已完成。';
 COMMENT ON TYPE video_mode IS '视频生成模式：image_to_video单图生成视频、first_last_frame首尾帧生成视频、other预留模式。';
-COMMENT ON TYPE model_type IS '模型类型：image图片模型、video视频模型。';
+COMMENT ON TYPE model_type IS '模型类型：images图片模型、videos视频模型。';
 
 COMMENT ON TABLE users IS '用户表（手机号登录，MVP 单租户：用户=资源所有者）。';
 COMMENT ON COLUMN users.id IS '用户ID（UUID）。';
@@ -676,7 +740,7 @@ COMMENT ON COLUMN auth_sms_codes.consumed_at IS '被使用/消费时间（不为
 
 COMMENT ON TABLE models IS '模型配置表（图片/视频模型列表，供选择与记录溯源）。';
 COMMENT ON COLUMN models.id IS '模型ID（UUID）。';
-COMMENT ON COLUMN models.type IS '模型类型（image/video）。';
+COMMENT ON COLUMN models.type IS '模型类型（images/videos）。';
 COMMENT ON COLUMN models.provider IS '模型提供方/平台标识（如 openai/aliyun/自研等）。';
 COMMENT ON COLUMN models.code IS '模型内部代码/短名（与 provider 组成唯一键）。';
 COMMENT ON COLUMN models.display_name IS '前端展示名称。';

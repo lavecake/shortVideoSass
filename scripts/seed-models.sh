@@ -9,6 +9,9 @@ Seed (upsert) rows into the Postgres `models` table.
 
 This script runs a small Go program (cmd/seedmodels) and reads DATABASE_URL from .env / env.
 
+Note:
+  - When NOT using --dry-run, seeding will delete existing rows in `models` first, then insert from the JSON file.
+
 Usage:
   bash scripts/seed-models.sh [--file PATH] [--dry-run] [--database-url URL]
 
@@ -64,4 +67,3 @@ fi
 
 cd "$ROOT_DIR"
 go run ./cmd/seedmodels "${args[@]}"
-
