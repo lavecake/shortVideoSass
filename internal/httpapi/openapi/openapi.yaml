@@ -2295,9 +2295,6 @@ components:
         model_id:
           type: string
           description: Video model id (see GET /api/v1/config).
-        preferred_model_id:
-          type: string
-          description: Alias of model_id.
         duration_seconds:
           type: integer
           nullable: true

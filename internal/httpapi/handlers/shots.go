@@ -498,7 +498,6 @@ func (h *ShotHandler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 type CreateShotVideoJobRequest struct {
 	Mode              string          `json:"mode"`
 	ModelID           string          `json:"model_id"`
-	PreferredModelID  string          `json:"preferred_model_id"`
 	DurationSeconds   *int32          `json:"duration_seconds,omitempty"`
 	FirstFrameImageID string          `json:"first_frame_image_id"`
 	LastFrameImageID  string          `json:"last_frame_image_id"`
@@ -541,10 +540,7 @@ func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelID := req.PreferredModelID
-	if modelID == "" {
-		modelID = req.ModelID
-	}
+	modelID := req.ModelID
 
 	var firstFrameImageID *string
 	first := req.FirstFrameImageID
