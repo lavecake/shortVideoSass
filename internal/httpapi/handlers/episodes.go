@@ -12,6 +12,7 @@ import (
 
 type EpisodeService interface {
 	List(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.Episode, error)
+	Delete(ctx context.Context, userID string, projectID string, episodeID string) error
 }
 
 type EpisodeHandler struct {
@@ -79,3 +80,36 @@ func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
 	response.OK(w, out)
 }
 
+func (h *EpisodeHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	episodeID := r.PathValue("episodeId")
+	if episodeID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing episodeId")
+		return
+	}
+
+	if err := h.svc.Delete(r.Context(), userID, projectID, episodeID); err != nil {
+		switch err.Error() {
+		case "project not found", "episode not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "episode_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}

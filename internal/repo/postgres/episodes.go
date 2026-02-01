@@ -79,3 +79,56 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 	return out, true, rows.Err()
 }
 
+func (r *EpisodeRepo) Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qEpisodeOK = `
+SELECT 1
+FROM episodes e
+WHERE e.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qEpisodeOK, episodeID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM episodes
+WHERE id = $1::uuid
+  AND project_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, episodeID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
+}

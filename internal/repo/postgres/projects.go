@@ -18,7 +18,7 @@ type ProjectRepo struct {
 	pool *pgxpool.Pool
 }
 
-func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]service.Project, error) {
+func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]service.Project, error) {
 	var sb strings.Builder
 	sb.WriteString(`
 SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
@@ -34,10 +34,18 @@ WHERE p.deleted_at IS NULL
         AND pm.user_id = $1::uuid
     )
   )
-ORDER BY p.updated_at DESC
 `)
 
 	args := []any{ownerUserID}
+	if query != nil {
+		args = append(args, *query)
+		sb.WriteString(fmt.Sprintf(" AND p.name ILIKE '%%' || $%d || '%%' ESCAPE '\\' ", len(args)))
+	}
+
+	sb.WriteString(`
+ORDER BY p.updated_at DESC
+`)
+
 	if limit != nil {
 		args = append(args, *limit)
 		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"inspoflow/internal/httpapi/middleware"
@@ -15,7 +16,7 @@ import (
 )
 
 type ProjectService interface {
-	List(ctx context.Context, userID string, limit *int32, offset *int32) ([]service.Project, error)
+	List(ctx context.Context, userID string, query *string, limit *int32, offset *int32) ([]service.Project, error)
 	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
 	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (service.Project, error)
@@ -50,13 +51,21 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
+	var query *string
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		query = &q
+	}
 	limit, offset, err := parseLimitOffset(r)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	items, err := h.svc.List(r.Context(), userID, limit, offset)
+	items, err := h.svc.List(r.Context(), userID, query, limit, offset)
 	if err != nil {
+		if err.Error() == "query must be <= 100 characters" {
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
 		return
 	}

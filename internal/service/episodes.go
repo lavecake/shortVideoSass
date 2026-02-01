@@ -16,6 +16,7 @@ type Episode struct {
 
 type EpisodeRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]Episode, bool, error)
+	Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error)
 }
 
 type EpisodeService struct {
@@ -63,3 +64,28 @@ func (s *EpisodeService) List(ctx context.Context, userID string, projectID stri
 	return items, nil
 }
 
+func (s *EpisodeService) Delete(ctx context.Context, userID string, projectID string, episodeID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	episodeID = strings.TrimSpace(episodeID)
+	if episodeID == "" {
+		return errors.New("episode_id is required")
+	}
+
+	projectOK, episodeOK, deleted, err := s.repo.Delete(ctx, userID, projectID, episodeID)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !episodeOK {
+		return errors.New("episode not found")
+	}
+	if !deleted {
+		return errors.New("episode not found")
+	}
+	return nil
+}

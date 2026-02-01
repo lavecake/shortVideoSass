@@ -28,7 +28,7 @@ type ProjectTeamMember struct {
 }
 
 type ProjectRepo interface {
-	ListByOwner(ctx context.Context, ownerUserID string, limit *int32, offset *int32) ([]Project, error)
+	ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]Project, error)
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (Project, error)
 	GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (Project, bool, error)
 	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (Project, bool, error)
@@ -47,8 +47,20 @@ func NewProjectService(repo ProjectRepo) *ProjectService {
 	return &ProjectService{repo: repo}
 }
 
-func (s *ProjectService) List(ctx context.Context, userID string, limit *int32, offset *int32) ([]Project, error) {
-	return s.repo.ListByOwner(ctx, userID, limit, offset)
+func (s *ProjectService) List(ctx context.Context, userID string, query *string, limit *int32, offset *int32) ([]Project, error) {
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return nil, errors.New("query must be <= 100 characters")
+			}
+			q = escapeLikePattern(q)
+			query = &q
+		}
+	}
+	return s.repo.ListByOwner(ctx, userID, query, limit, offset)
 }
 
 func (s *ProjectService) Create(ctx context.Context, userID, name, aspectRatio, styleCode string, coverURL *string) (Project, error) {
@@ -144,6 +156,15 @@ func (s *ProjectService) Update(ctx context.Context, userID string, projectID st
 
 func normalizeOptionalHTTPSURL(raw *string) (*string, error) {
 	return normalizeOptionalHTTPSURLForField(raw, "cover_url")
+}
+
+func escapeLikePattern(s string) string {
+	// Escape characters that have special meaning in LIKE/ILIKE patterns.
+	// We use `ESCAPE '\'` in SQL, so a single backslash escapes `%` and `_`.
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
 }
 
 func normalizeOptionalHTTPSURLForField(raw *string, field string) (*string, error) {
