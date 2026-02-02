@@ -13,7 +13,10 @@ import (
 
 type ShotService interface {
 	ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
+	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
 	GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
+	Delete(ctx context.Context, userID string, projectID string, shotID string) error
+	InsertRelative(ctx context.Context, userID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, error)
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
 	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
@@ -100,6 +103,50 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	response.OK(w, out)
+}
+
+type ReorderShotsRequest struct {
+	ShotIDs []string `json:"shot_ids"`
+}
+
+func (h *ShotHandler) ReorderByEpisode(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	episodeID := r.PathValue("episodeId")
+	if episodeID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing episodeId")
+		return
+	}
+
+	var req ReorderShotsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	if err := h.svc.ReorderByEpisode(r.Context(), userID, projectID, episodeID, req.ShotIDs); err != nil {
+		switch err.Error() {
+		case "project not found", "episode not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "episode_id is required", "shot_ids are required", "duplicate shot_id", "shot_ids mismatch", "invalid project_id", "invalid episode_id", "invalid shot_ids", "sort_index overflow":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
 }
 
 type SettingWithModelDTO struct {
@@ -233,6 +280,97 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 		Items:      items,
 	}
 	response.OK(w, out)
+}
+
+func (h *ShotHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	if err := h.svc.Delete(r.Context(), userID, projectID, shotID); err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}
+
+type InsertShotRequest struct {
+	Position       string  `json:"position"`
+	Description    *string `json:"description,omitempty"`
+	SceneSettingID *string `json:"scene_setting_id,omitempty"`
+}
+
+func (h *ShotHandler) Insert(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	anchorShotID := r.PathValue("shotId")
+	if anchorShotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req InsertShotRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	item, err := h.svc.InsertRelative(r.Context(), userID, projectID, anchorShotID, req.Position, req.Description, req.SceneSettingID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "scene setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "invalid position", "invalid project_id", "invalid shot_id", "invalid scene_setting_id", "sort_index overflow":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotDTO{
+		ID:             item.ID,
+		SortIndex:      item.SortIndex,
+		ShotNo:         item.ShotNo,
+		Description:    item.Description,
+		Status:         item.Status,
+		SceneSettingID: item.SceneSettingID,
+		CreatedAt:      item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:      item.UpdatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
 }
 
 type ShotVideoDTO struct {

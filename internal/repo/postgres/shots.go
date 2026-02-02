@@ -113,6 +113,184 @@ ORDER BY s.sort_index ASC, s.created_at ASC
 	return out, true, true, rows.Err()
 }
 
+func (r *ShotRepo) ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return false, false, errors.New("invalid project_id")
+		}
+		return false, false, err
+	}
+
+	const qEpisodeOK = `
+SELECT 1
+FROM episodes e
+WHERE e.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := tx.QueryRow(ctx, qEpisodeOK, episodeID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, false, errors.New("invalid episode_id")
+		}
+		return true, false, err
+	}
+
+	const qExisting = `
+SELECT s.id::text
+FROM shots s
+WHERE s.episode_id = $1::uuid
+FOR UPDATE
+`
+	rows, err := tx.Query(ctx, qExisting, episodeID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid episode_id")
+		}
+		return true, true, err
+	}
+	defer rows.Close()
+
+	existing := make(map[string]struct{}, 64)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return true, true, err
+		}
+		existing[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return true, true, err
+	}
+
+	if len(existing) != len(shotIDs) {
+		return true, true, errors.New("shot_ids mismatch")
+	}
+	for _, id := range shotIDs {
+		if _, ok := existing[id]; !ok {
+			return true, true, errors.New("shot_ids mismatch")
+		}
+	}
+
+	const qMaxSortIndex = `
+SELECT COALESCE(MAX(s.sort_index), 0)
+FROM shots s
+WHERE s.episode_id = $1::uuid
+`
+	var maxSortIndex int64
+	if err := tx.QueryRow(ctx, qMaxSortIndex, episodeID).Scan(&maxSortIndex); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid episode_id")
+		}
+		return true, true, err
+	}
+
+	const maxInt32 = int64(2147483647)
+	offset := maxSortIndex + 1000
+	if offset <= maxSortIndex {
+		offset = maxSortIndex + 1
+	}
+	if offset <= 0 || offset > maxInt32 {
+		return true, true, errors.New("sort_index overflow")
+	}
+	if int64(len(shotIDs))+offset > maxInt32 {
+		return true, true, errors.New("sort_index overflow")
+	}
+	offsetInt := int32(offset)
+
+	const qShiftUp = `
+UPDATE shots
+SET sort_index = sort_index + $2::int,
+    shot_no = sort_index + $2::int,
+    updated_at = now()
+WHERE episode_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qShiftUp, episodeID, offsetInt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid episode_id")
+		}
+		return true, true, err
+	}
+
+	const qApplyOrder = `
+WITH ord AS (
+  SELECT (t.shot_id)::uuid AS shot_id, t.ord::int AS ord
+  FROM unnest($2::text[]) WITH ORDINALITY AS t(shot_id, ord)
+)
+UPDATE shots s
+SET sort_index = ord.ord,
+    updated_at = now()
+FROM ord
+WHERE s.id = ord.shot_id
+  AND s.episode_id = $1::uuid
+`
+	tag, err := tx.Exec(ctx, qApplyOrder, episodeID, shotIDs)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid shot_ids")
+		}
+		return true, true, err
+	}
+	if tag.RowsAffected() != int64(len(shotIDs)) {
+		return true, true, errors.New("shot_ids mismatch")
+	}
+
+	const qSyncShotNo = `
+UPDATE shots
+SET shot_no = sort_index,
+    updated_at = now()
+WHERE episode_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qSyncShotNo, episodeID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid episode_id")
+		}
+		return true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, true, err
+	}
+
+	return true, true, nil
+}
+
 func (r *ShotRepo) GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (service.ShotDetail, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -673,6 +851,251 @@ ORDER BY si.created_at DESC, si.id ASC
 	if err := rows.Err(); err != nil {
 		return nil, true, true, err
 	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM shots s
+USING episodes e
+WHERE s.id = $1::uuid
+  AND s.episode_id = e.id
+  AND e.project_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
+}
+
+func (r *ShotRepo) InsertRelative(ctx context.Context, requesterUserID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, bool, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.Shot{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Shot{}, false, false, err
+	}
+
+	const qAnchor = `
+SELECT s.episode_id::text, s.sort_index
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+FOR UPDATE
+`
+	var episodeID string
+	var anchorSortIndex int32
+	if err := tx.QueryRow(ctx, qAnchor, anchorShotID, projectID).Scan(&episodeID, &anchorSortIndex); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, false, errors.New("invalid shot_id")
+		}
+		return service.Shot{}, true, false, err
+	}
+
+	// Ensure the episode maintains the invariant shot_no == sort_index.
+	const qBackfillShotNo = `
+UPDATE shots
+SET shot_no = sort_index,
+    updated_at = now()
+WHERE episode_id = $1::uuid
+  AND shot_no IS DISTINCT FROM sort_index
+`
+	if _, err := tx.Exec(ctx, qBackfillShotNo, episodeID); err != nil {
+		return service.Shot{}, true, true, err
+	}
+
+	var targetSortIndex int32
+	switch position {
+	case "before":
+		targetSortIndex = anchorSortIndex
+	case "after":
+		targetSortIndex = anchorSortIndex + 1
+	default:
+		return service.Shot{}, true, true, errors.New("invalid position")
+	}
+
+	const qMaxSortIndex = `
+SELECT COALESCE(MAX(s.sort_index), 0)
+FROM shots s
+WHERE s.episode_id = $1::uuid
+`
+	var maxSortIndex int64
+	if err := tx.QueryRow(ctx, qMaxSortIndex, episodeID).Scan(&maxSortIndex); err != nil {
+		return service.Shot{}, true, true, err
+	}
+
+	// Use a "large jump then settle" strategy to avoid violating the UNIQUE (episode_id, sort_index)
+	// constraint during the shift.
+	//
+	// OFFSET must be > maxSortIndex so that (sort_index + OFFSET) doesn't overlap with any existing
+	// sort_index values within this episode.
+	const maxInt32 = int64(2147483647)
+	offset := maxSortIndex + 1000
+	if offset <= maxSortIndex {
+		offset = maxSortIndex + 1
+	}
+	if offset <= 0 || offset > maxInt32 {
+		return service.Shot{}, true, true, errors.New("sort_index overflow")
+	}
+	if int64(targetSortIndex)+offset > maxInt32 {
+		return service.Shot{}, true, true, errors.New("sort_index overflow")
+	}
+	offsetInt := int32(offset)
+
+	const qShiftUp = `
+UPDATE shots
+SET sort_index = sort_index + $2::int,
+    shot_no = sort_index + $2::int,
+    updated_at = now()
+WHERE episode_id = $1::uuid
+  AND sort_index >= $3::int
+`
+	if _, err := tx.Exec(ctx, qShiftUp, episodeID, offsetInt, targetSortIndex); err != nil {
+		return service.Shot{}, true, true, err
+	}
+
+	const qShiftDown = `
+UPDATE shots
+SET sort_index = sort_index - ($2::int - 1),
+    shot_no = sort_index - ($2::int - 1),
+    updated_at = now()
+WHERE episode_id = $1::uuid
+  AND sort_index >= ($3::int + $2::int)
+`
+	if _, err := tx.Exec(ctx, qShiftDown, episodeID, offsetInt, targetSortIndex); err != nil {
+		return service.Shot{}, true, true, err
+	}
+
+	if sceneSettingID != nil {
+		const qSceneSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.type = 'scene'::setting_type
+  AND s.deleted_at IS NULL
+`
+		if err := tx.QueryRow(ctx, qSceneSettingOK, *sceneSettingID, projectID).Scan(&ok); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.Shot{}, true, true, errors.New("scene setting not found")
+			}
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return service.Shot{}, true, true, errors.New("invalid scene_setting_id")
+			}
+			return service.Shot{}, true, true, err
+		}
+	}
+
+	shotNo := targetSortIndex
+
+	const qInsert = `
+INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
+VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
+RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::text, created_at, updated_at
+`
+	var out service.Shot
+	var createdAt, updatedAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, episodeID, targetSortIndex, &shotNo, description, sceneSettingID).Scan(
+		&out.ID,
+		&out.SortIndex,
+		&out.ShotNo,
+		&out.Description,
+		&out.Status,
+		&out.SceneSettingID,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, true, errors.New("invalid scene_setting_id")
+		}
+		return service.Shot{}, true, true, err
+	}
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.Shot{}, true, true, err
+	}
+
 	return out, true, true, nil
 }
 

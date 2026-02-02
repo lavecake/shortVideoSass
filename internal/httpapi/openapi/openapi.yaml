@@ -989,6 +989,27 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SettingId"
+    patch:
+      tags: [Projects]
+      summary: Update setting
+      description: Updates setting fields (name/description/generation_prompt).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSetting"
+                  - $ref: "#/components/schemas/EnvelopeError"
     delete:
       tags: [Projects]
       summary: Delete setting
@@ -1017,6 +1038,70 @@ paths:
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingImage"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/settings/{settingId}/images:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    get:
+      tags: [Projects]
+      summary: List setting images
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: selected
+          in: query
+          required: false
+          description: Filter by selection status (true/false). When omitted, returns all images.
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingImages"
+                  - $ref: "#/components/schemas/EnvelopeError"
+    post:
+      tags: [Projects]
+      summary: Attach setting image (unselected)
+      description: |
+        Attaches an image asset to the setting as an unselected candidate.
+        The `asset_id` can be either an existing asset UUID, or an `https://` URL (server will create a `setting_image` asset for it).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachSettingImageRequest"
+      responses:
+        "201":
+          description: Created
           content:
             application/json:
               schema:
@@ -1113,6 +1198,35 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShots"
                   - $ref: "#/components/schemas/EnvelopeError"
+  /api/v1/projects/{projectId}/episodes/{episodeId}/shots/order:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/EpisodeId"
+    put:
+      tags: [Shots]
+      summary: Reorder shots under an episode
+      description: |
+        Reorders shots under an episode by providing the full ordered list of shot IDs.
+        This endpoint will update `sort_index` and keep `shot_no = sort_index`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderShotsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/shots/{shotId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1131,6 +1245,52 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotDetail"
                   - $ref: "#/components/schemas/EnvelopeError"
+    delete:
+      tags: [Shots]
+      summary: Delete shot
+      description: |
+        Deletes a shot. Related images/videos/jobs and links (shot_characters/shot_items) will be deleted via cascading foreign keys.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/projects/{projectId}/shots/{shotId}/insert:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    post:
+      tags: [Shots]
+      summary: Insert shot before/after an anchor shot
+      description: |
+        Inserts a new shot relative to the anchor shot. This endpoint will shift affected shots' `sort_index` and keep `shot_no = sort_index`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InsertShotRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeShot"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/shots/{shotId}/image-jobs:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -2074,6 +2234,19 @@ components:
           items:
             $ref: "#/components/schemas/Shot"
 
+    EnvelopeShot:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/Shot"
+
     ShotDetailShot:
       type: object
       required: [id, episode_id, sort_index, status, created_at, updated_at]
@@ -2339,6 +2512,31 @@ components:
             image: []
             watermark: false
 
+    InsertShotRequest:
+      type: object
+      required: [position]
+      properties:
+        position:
+          type: string
+          description: Insert position relative to the anchor shot.
+          enum: [before, after]
+        description:
+          type: string
+          nullable: true
+        scene_setting_id:
+          type: string
+          nullable: true
+
+    ReorderShotsRequest:
+      type: object
+      required: [shot_ids]
+      properties:
+        shot_ids:
+          type: array
+          description: Full ordered list of shot IDs under the episode.
+          items:
+            type: string
+
     ShotImageJob:
       type: object
       required: [id, status, prompt_original, output_count, created_at]
@@ -2507,6 +2705,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Setting"
+    EnvelopeSetting:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/Setting"
     EnvelopeSettingImage:
       type: object
       required: [code, message, data]
@@ -2519,12 +2729,44 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/SettingImage"
+    EnvelopeSettingImages:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingImage"
     SelectSettingImageRequest:
       type: object
       required: [setting_image_id]
       properties:
         setting_image_id:
           type: string
+    AttachSettingImageRequest:
+      type: object
+      required: [asset_id]
+      properties:
+        asset_id:
+          type: string
+          description: Asset UUID, or https URL (server will create an asset).
+        url:
+          type: string
+          description: Alias of asset_id.
+        image_url:
+          type: string
+          description: Alias of asset_id.
+        source:
+          type: string
+          nullable: true
+          description: Image source (defaults to uploaded).
+          enum: [uploaded, reference]
 
     CreateSettingRequest:
       type: object
@@ -2558,6 +2800,23 @@ components:
             size: "2k"
             image: []
             watermark: false
+    UpdateSettingRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        generation_prompt:
+          type: string
+          nullable: true
+          description: Setting generation prompt (empty string clears it).
+        prompt:
+          type: string
+          nullable: true
+          description: Alias of generation_prompt.
 
     SettingGenerationJob:
       type: object

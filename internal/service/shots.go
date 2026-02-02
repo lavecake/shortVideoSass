@@ -21,7 +21,10 @@ type Shot struct {
 
 type ShotRepo interface {
 	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
+	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
+	Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error)
+	InsertRelative(ctx context.Context, requesterUserID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (Shot, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
@@ -144,6 +147,44 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	return items, nil
 }
 
+func (s *ShotService) ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	episodeID = strings.TrimSpace(episodeID)
+	if episodeID == "" {
+		return errors.New("episode_id is required")
+	}
+	if len(shotIDs) == 0 {
+		return errors.New("shot_ids are required")
+	}
+
+	seen := make(map[string]struct{}, len(shotIDs))
+	for i := range shotIDs {
+		shotIDs[i] = strings.TrimSpace(shotIDs[i])
+		if shotIDs[i] == "" {
+			return errors.New("invalid shot_ids")
+		}
+		if _, ok := seen[shotIDs[i]]; ok {
+			return errors.New("duplicate shot_id")
+		}
+		seen[shotIDs[i]] = struct{}{}
+	}
+
+	projectOK, episodeOK, err := s.repo.ReorderByEpisode(ctx, userID, projectID, episodeID, shotIDs)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !episodeOK {
+		return errors.New("episode not found")
+	}
+	return nil
+}
+
 func (s *ShotService) GetDetail(ctx context.Context, userID string, projectID string, shotID string) (ShotDetail, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
@@ -209,6 +250,88 @@ func (s *ShotService) GetDetail(ctx context.Context, userID string, projectID st
 	}
 
 	return detail, nil
+}
+
+func (s *ShotService) Delete(ctx context.Context, userID string, projectID string, shotID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return errors.New("shot_id is required")
+	}
+
+	projectOK, shotOK, deleted, err := s.repo.Delete(ctx, userID, projectID, shotID)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !shotOK {
+		return errors.New("shot not found")
+	}
+	if !deleted {
+		return errors.New("shot not found")
+	}
+	return nil
+}
+
+func (s *ShotService) InsertRelative(ctx context.Context, userID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (Shot, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Shot{}, errors.New("project_id is required")
+	}
+	anchorShotID = strings.TrimSpace(anchorShotID)
+	if anchorShotID == "" {
+		return Shot{}, errors.New("shot_id is required")
+	}
+
+	position = strings.ToLower(strings.TrimSpace(position))
+	switch position {
+	case "before", "after":
+	default:
+		return Shot{}, errors.New("invalid position")
+	}
+
+	if description != nil {
+		d := strings.TrimSpace(*description)
+		if d == "" {
+			description = nil
+		} else {
+			description = &d
+		}
+	}
+	if sceneSettingID != nil {
+		v := strings.TrimSpace(*sceneSettingID)
+		if v == "" {
+			sceneSettingID = nil
+		} else {
+			sceneSettingID = &v
+		}
+	}
+
+	item, projectOK, shotOK, err := s.repo.InsertRelative(ctx, userID, projectID, anchorShotID, position, description, sceneSettingID)
+	if err != nil {
+		return Shot{}, err
+	}
+	if !projectOK {
+		return Shot{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return Shot{}, errors.New("shot not found")
+	}
+
+	if item.Description != nil {
+		d := strings.TrimSpace(*item.Description)
+		if d == "" {
+			item.Description = nil
+		} else {
+			item.Description = &d
+		}
+	}
+	return item, nil
 }
 
 func (s *ShotService) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, error) {

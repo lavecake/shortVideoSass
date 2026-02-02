@@ -54,6 +54,9 @@ type SettingRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]Setting, bool, error)
 	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (Setting, SettingGenerationJob, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
+	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
+	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
+	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, bool, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
@@ -242,6 +245,146 @@ func (s *SettingService) GetGenerationJob(ctx context.Context, userID string, pr
 
 	job.Prompt = strings.TrimSpace(job.Prompt)
 	return job, nil
+}
+
+func (s *SettingService) ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return nil, errors.New("setting_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+	if offset != nil && *offset < 0 {
+		return nil, errors.New("offset must be >= 0")
+	}
+
+	items, projectOK, settingOK, err := s.repo.ListImages(ctx, userID, projectID, settingID, selected, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
+	}
+	if !settingOK {
+		return nil, errors.New("setting not found")
+	}
+
+	return items, nil
+}
+
+func (s *SettingService) AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (SettingImage, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return SettingImage{}, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return SettingImage{}, errors.New("setting_id is required")
+	}
+	assetIDOrURL = strings.TrimSpace(assetIDOrURL)
+	if assetIDOrURL == "" {
+		return SettingImage{}, errors.New("asset_id is required")
+	}
+
+	src := "uploaded"
+	if source != nil {
+		v := strings.TrimSpace(*source)
+		if v != "" {
+			src = v
+		}
+	}
+	switch src {
+	case "uploaded", "reference":
+	default:
+		return SettingImage{}, errors.New("invalid source")
+	}
+
+	img, projectOK, settingOK, assetOK, err := s.repo.AttachImage(ctx, userID, projectID, settingID, assetIDOrURL, src, false)
+	if err != nil {
+		return SettingImage{}, err
+	}
+	if !projectOK {
+		return SettingImage{}, errors.New("project not found")
+	}
+	if !settingOK {
+		return SettingImage{}, errors.New("setting not found")
+	}
+	if !assetOK {
+		return SettingImage{}, errors.New("asset not found")
+	}
+	return img, nil
+}
+
+func (s *SettingService) Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Setting{}, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return Setting{}, errors.New("setting_id is required")
+	}
+	if name == nil && description == nil && generationPrompt == nil {
+		return Setting{}, errors.New("no fields to update")
+	}
+
+	if name != nil {
+		n := strings.TrimSpace(*name)
+		if n == "" {
+			return Setting{}, errors.New("name cannot be empty")
+		}
+		if len([]rune(n)) > 200 {
+			return Setting{}, errors.New("name is too long")
+		}
+		*name = n
+	}
+	if description != nil {
+		d := strings.TrimSpace(*description)
+		*description = d
+	}
+	if generationPrompt != nil {
+		p := strings.TrimSpace(*generationPrompt)
+		*generationPrompt = p
+	}
+
+	item, projectOK, settingOK, updated, err := s.repo.Update(ctx, userID, projectID, settingID, name, description, generationPrompt)
+	if err != nil {
+		return Setting{}, err
+	}
+	if !projectOK {
+		return Setting{}, errors.New("project not found")
+	}
+	if !settingOK || !updated {
+		return Setting{}, errors.New("setting not found")
+	}
+
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Description != nil {
+		d := strings.TrimSpace(*item.Description)
+		if d == "" {
+			item.Description = nil
+		} else {
+			item.Description = &d
+		}
+	}
+	if item.GenerationPrompt != nil {
+		p := strings.TrimSpace(*item.GenerationPrompt)
+		if p == "" {
+			item.GenerationPrompt = nil
+		} else {
+			item.GenerationPrompt = &p
+		}
+	}
+
+	return item, nil
 }
 
 func (s *SettingService) SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (SettingImage, error) {

@@ -486,6 +486,365 @@ WHERE id = $1::uuid
 	return img, true, true, true, nil
 }
 
+func (r *SettingRepo) ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  si.id::text,
+  si.asset_id::text,
+  a.url,
+  si.source::text,
+  si.is_selected,
+  si.created_at
+FROM setting_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.setting_id = $1::uuid
+`)
+
+	args := []any{settingID}
+	if selected != nil {
+		args = append(args, *selected)
+		sb.WriteString(fmt.Sprintf(" AND si.is_selected = $%d", len(args)))
+	}
+
+	sb.WriteString(`
+ORDER BY si.created_at DESC, si.id ASC
+`)
+
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.SettingImage, 0)
+	for rows.Next() {
+		var img service.SettingImage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&img.ID,
+			&img.AssetID,
+			&img.URL,
+			&img.Source,
+			&img.IsSelected,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		img.CreatedAt = createdAt
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+
+	return out, true, true, nil
+}
+
+func (r *SettingRepo) AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (service.SettingImage, bool, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingImage{}, false, false, false, nil
+		}
+		return service.SettingImage{}, false, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingImage{}, true, false, false, nil
+		}
+		return service.SettingImage{}, true, false, false, err
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.SettingImage{}, true, true, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	assetID := strings.TrimSpace(assetIDOrURL)
+	if strings.HasPrefix(assetID, "https://") {
+		id, err := getOrCreateSettingImageAssetID(ctx, tx, requesterUserID, assetID)
+		if err != nil {
+			return service.SettingImage{}, true, true, false, err
+		}
+		assetID = id
+	} else {
+		const qAssetOK = `
+SELECT kind::text
+FROM assets
+WHERE id = $1::uuid
+`
+		var kind string
+		if err := tx.QueryRow(ctx, qAssetOK, assetID).Scan(&kind); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return service.SettingImage{}, true, true, false, errors.New("invalid asset_id")
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.SettingImage{}, true, true, false, nil
+			}
+			return service.SettingImage{}, true, true, false, err
+		}
+		if kind != "setting_image" && kind != "setting_reference_image" {
+			return service.SettingImage{}, true, true, false, errors.New("invalid asset kind")
+		}
+	}
+
+	// Idempotent attach: if already linked, return that row.
+	const qExisting = `
+SELECT
+  si.id::text,
+  a.url,
+  si.source::text,
+  si.is_selected,
+  si.created_at
+FROM setting_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.setting_id = $1::uuid
+  AND si.asset_id = $2::uuid
+ORDER BY si.created_at DESC
+LIMIT 1
+`
+	var img service.SettingImage
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qExisting, settingID, assetID).Scan(
+		&img.ID,
+		&img.URL,
+		&img.Source,
+		&img.IsSelected,
+		&createdAt,
+	); err == nil {
+		img.AssetID = assetID
+		img.CreatedAt = createdAt
+		if err := tx.Commit(ctx); err != nil {
+			return service.SettingImage{}, true, true, true, err
+		}
+		return img, true, true, true, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return service.SettingImage{}, true, true, true, err
+	}
+
+	const qInsert = `
+INSERT INTO setting_images (setting_id, asset_id, source, is_selected)
+VALUES ($1::uuid, $2::uuid, $3::image_source, $4)
+RETURNING id::text, created_at
+`
+	if err := tx.QueryRow(ctx, qInsert, settingID, assetID, source, selected).Scan(&img.ID, &createdAt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.SettingImage{}, true, true, true, errors.New("invalid source")
+		}
+		return service.SettingImage{}, true, true, true, err
+	}
+	img.AssetID = assetID
+	img.Source = source
+	img.IsSelected = selected
+	img.CreatedAt = createdAt
+
+	const qURL = `
+SELECT url
+FROM assets
+WHERE id = $1::uuid
+`
+	if err := tx.QueryRow(ctx, qURL, assetID).Scan(&img.URL); err != nil {
+		return service.SettingImage{}, true, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.SettingImage{}, true, true, true, err
+	}
+	return img, true, true, true, nil
+}
+
+func (r *SettingRepo) Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, bool, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, false, false, false, nil
+		}
+		return service.Setting{}, false, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, true, false, false, nil
+		}
+		return service.Setting{}, true, false, false, err
+	}
+
+	const q = `
+WITH updated AS (
+  UPDATE settings s
+  SET
+    name = CASE WHEN $3::text IS NULL THEN s.name ELSE $3::text END,
+    description = CASE WHEN $4::text IS NULL THEN s.description ELSE NULLIF($4::text, '') END,
+    generation_prompt = CASE WHEN $5::text IS NULL THEN s.generation_prompt ELSE NULLIF($5::text, '') END,
+    updated_at = now()
+  WHERE s.id = $1::uuid
+    AND s.project_id = $2::uuid
+    AND s.deleted_at IS NULL
+  RETURNING
+    s.id,
+    s.type,
+    s.name,
+    s.description,
+    s.origin,
+    s.generation_prompt,
+    s.preferred_model_id,
+    s.created_at,
+    s.updated_at
+)
+SELECT
+  updated.id::text,
+  updated.type::text,
+  updated.name,
+  updated.description,
+  updated.origin::text,
+  updated.generation_prompt,
+  updated.preferred_model_id::text,
+  updated.created_at,
+  updated.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url
+FROM updated
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = updated.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+`
+	var s service.Setting
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, q, settingID, projectID, name, description, generationPrompt).Scan(
+		&s.ID,
+		&s.Type,
+		&s.Name,
+		&s.Description,
+		&s.Origin,
+		&s.GenerationPrompt,
+		&s.PreferredModelID,
+		&createdAt,
+		&updatedAt,
+		&s.SelectedImageID,
+		&s.SelectedImageAssetID,
+		&s.SelectedImageURL,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, true, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return service.Setting{}, true, true, false, errors.New("setting already exists")
+		}
+		return service.Setting{}, true, true, false, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+	return s, true, true, true, nil
+}
+
 func (r *SettingRepo) Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error) {
 	const qProjectOK = `
 SELECT 1
@@ -587,4 +946,42 @@ RETURNING
 	s.CreatedAt = createdAt
 	s.UpdatedAt = updatedAt
 	return s, nil
+}
+
+func getOrCreateSettingImageAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, url string) (string, error) {
+	const qGet = `
+SELECT id::text, kind::text
+FROM assets
+WHERE storage_key = $1
+`
+	var id string
+	var kind string
+	if err := tx.QueryRow(ctx, qGet, url).Scan(&id, &kind); err == nil {
+		if kind != "setting_image" {
+			return "", errors.New("invalid asset kind")
+		}
+		return id, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	const qInsert = `
+INSERT INTO assets (owner_user_id, kind, storage_key, url)
+VALUES ($1::uuid, 'setting_image'::asset_kind, $2, $2)
+RETURNING id::text
+`
+	if err := tx.QueryRow(ctx, qInsert, ownerUserID, url).Scan(&id); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if err := tx.QueryRow(ctx, qGet, url).Scan(&id, &kind); err != nil {
+				return "", err
+			}
+			if kind != "setting_image" {
+				return "", errors.New("invalid asset kind")
+			}
+			return id, nil
+		}
+		return "", err
+	}
+	return id, nil
 }
