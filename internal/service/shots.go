@@ -28,6 +28,8 @@ type ShotRepo interface {
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
 	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (ShotVideo, bool, bool, bool, error)
+	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, sceneSettingID *string) (Shot, error)
+	DeleteByEpisodeID(ctx context.Context, episodeID string) error
 }
 
 type ShotService struct {

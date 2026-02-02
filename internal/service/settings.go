@@ -53,6 +53,7 @@ type SettingRepo interface {
 	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32) (Setting, SettingGenerationJob, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
+	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
 }
 
 type SettingService struct {

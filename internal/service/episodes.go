@@ -17,6 +17,7 @@ type Episode struct {
 type EpisodeRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]Episode, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error)
+	Create(ctx context.Context, projectID string, episodeNo int32, title *string) (Episode, error)
 }
 
 type EpisodeService struct {
