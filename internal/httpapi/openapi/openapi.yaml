@@ -2247,6 +2247,10 @@ components:
         params:
           type: object
           description: Arbitrary provider-specific params.
+          example:
+            size: "2k"
+            image: []
+            watermark: false
 
     ShotImageJob:
       type: object
@@ -2314,6 +2318,10 @@ components:
         params:
           type: object
           description: Arbitrary provider-specific params.
+          example:
+            ratio: "16:9"
+            prompt: "A cinematic shot of a cat astronaut drifting in space, ultra realistic, 4k"
+            watermark: false
 
     ShotVideoJob:
       type: object
@@ -2465,6 +2473,13 @@ components:
           type: integer
           description: Number of outputs to generate (default 1).
           minimum: 1
+        params:
+          type: object
+          description: Arbitrary provider-specific params.
+          example:
+            size: "2k"
+            image: []
+            watermark: false
 
     SettingGenerationJob:
       type: object

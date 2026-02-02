@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,7 +19,7 @@ type SettingRepo struct {
 	pool *pgxpool.Pool
 }
 
-func (r *SettingRepo) CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32) (service.Setting, service.SettingGenerationJob, bool, error) {
+func (r *SettingRepo) CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return service.Setting{}, service.SettingGenerationJob{}, false, err
@@ -111,8 +112,8 @@ RETURNING
 	s.UpdatedAt = updatedAt
 
 	const qInsertJob = `
-INSERT INTO setting_generation_jobs (setting_id, requested_by_user_id, model_id, prompt, output_count)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5)
+INSERT INTO setting_generation_jobs (setting_id, requested_by_user_id, model_id, prompt, output_count, params)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, coalesce($6::jsonb, '{}'::jsonb))
 RETURNING
   id::text,
   status::text,
@@ -123,7 +124,7 @@ RETURNING
 `
 	var job service.SettingGenerationJob
 	var jobCreatedAt time.Time
-	if err := tx.QueryRow(ctx, qInsertJob, s.ID, requesterUserID, modelID, prompt, outputCount).Scan(
+	if err := tx.QueryRow(ctx, qInsertJob, s.ID, requesterUserID, modelID, prompt, outputCount, jsonbParam(params)).Scan(
 		&job.ID,
 		&job.Status,
 		&job.ModelID,

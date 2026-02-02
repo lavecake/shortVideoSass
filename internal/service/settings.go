@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ type SettingGenerationJob struct {
 
 type SettingRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]Setting, bool, error)
-	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32) (Setting, SettingGenerationJob, bool, error)
+	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (Setting, SettingGenerationJob, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
@@ -127,7 +128,7 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 	return items, nil
 }
 
-func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32) (Setting, SettingGenerationJob, error) {
+func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (Setting, SettingGenerationJob, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return Setting{}, SettingGenerationJob{}, errors.New("project_id is required")
@@ -171,7 +172,11 @@ func (s *SettingService) Create(ctx context.Context, userID string, projectID st
 		return Setting{}, SettingGenerationJob{}, errors.New("output_count must be > 0")
 	}
 
-	item, job, ok, err := s.repo.CreateWithGenerationJob(ctx, userID, projectID, settingType, name, description, prompt, modelID, oc)
+	if len(params) == 0 {
+		params = nil
+	}
+
+	item, job, ok, err := s.repo.CreateWithGenerationJob(ctx, userID, projectID, settingType, name, description, prompt, modelID, oc, params)
 	if err != nil {
 		return Setting{}, SettingGenerationJob{}, err
 	}

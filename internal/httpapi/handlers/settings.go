@@ -13,7 +13,7 @@ import (
 
 type SettingService interface {
 	List(ctx context.Context, userID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, error)
-	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32) (service.Setting, service.SettingGenerationJob, error)
+	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
 	Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error
 }
@@ -170,14 +170,15 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 }
 
 type CreateSettingRequest struct {
-	Type             string  `json:"type"`
-	Name             string  `json:"name"`
-	Description      *string `json:"description,omitempty"`
-	Prompt           string  `json:"prompt"`
-	GenerationPrompt string  `json:"generation_prompt"`
-	ModelID          string  `json:"model_id"`
-	PreferredModelID string  `json:"preferred_model_id"`
-	OutputCount      *int32  `json:"output_count,omitempty"`
+	Type             string          `json:"type"`
+	Name             string          `json:"name"`
+	Description      *string         `json:"description,omitempty"`
+	Prompt           string          `json:"prompt"`
+	GenerationPrompt string          `json:"generation_prompt"`
+	ModelID          string          `json:"model_id"`
+	PreferredModelID string          `json:"preferred_model_id"`
+	OutputCount      *int32          `json:"output_count,omitempty"`
+	Params           json.RawMessage `json:"params,omitempty"`
 }
 
 type CreateSettingResponse struct {
@@ -212,7 +213,12 @@ func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
 		modelID = req.ModelID
 	}
 
-	item, job, err := h.svc.Create(r.Context(), userID, projectID, req.Type, req.Name, req.Description, prompt, modelID, req.OutputCount)
+	params := req.Params
+	if len(params) == 0 {
+		params = nil
+	}
+
+	item, job, err := h.svc.Create(r.Context(), userID, projectID, req.Type, req.Name, req.Description, prompt, modelID, req.OutputCount, params)
 	if err != nil {
 		switch err.Error() {
 		case "project not found":

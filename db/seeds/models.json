@@ -1,16 +1,16 @@
 [
   {
     "type": "images",
-    "provider": "jimeng",
-    "code": "jimeng_t2i_v40",
+    "provider": "ark",
+    "code": "doubao-seedream-4-5-251128",
     "display_name": "即梦图片生成",
     "max_concurrency": 5,
     "is_active": true
   },
   {
     "type": "videos",
-    "provider": "jimeng",
-    "code": "jimeng_ti2v_v30_pro",
+    "provider": "ark",
+    "code": "doubao-seedance-1-0-pro-250528",
     "display_name": "即梦视频生成",
     "max_concurrency": 5,
     "is_active": true
