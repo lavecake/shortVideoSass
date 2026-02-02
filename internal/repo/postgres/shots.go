@@ -1062,6 +1062,176 @@ RETURNING
 	return job, true, true, firstOK, lastOK, nil
 }
 
+func (r *ShotRepo) GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (service.ShotImageJob, bool, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, false, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotImageJob{}, false, false, false, errors.New("invalid project_id")
+		}
+		return service.ShotImageJob{}, false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, true, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotImageJob{}, true, false, false, errors.New("invalid shot_id")
+		}
+		return service.ShotImageJob{}, true, false, false, err
+	}
+
+	const q = `
+SELECT
+  j.id::text,
+  j.status::text,
+  j.model_id::text,
+  j.prompt_original,
+  j.prompt_polished,
+  j.output_count,
+  j.created_at
+FROM shot_image_jobs j
+WHERE j.id = $1::uuid
+  AND j.shot_id = $2::uuid
+`
+	var job service.ShotImageJob
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, q, jobID, shotID).Scan(
+		&job.ID,
+		&job.Status,
+		&job.ModelID,
+		&job.PromptOriginal,
+		&job.PromptPolished,
+		&job.OutputCount,
+		&createdAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, true, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotImageJob{}, true, true, false, errors.New("invalid job_id")
+		}
+		return service.ShotImageJob{}, true, true, false, err
+	}
+	job.CreatedAt = createdAt
+
+	return job, true, true, true, nil
+}
+
+func (r *ShotRepo) GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, bool, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, false, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotVideoJob{}, false, false, false, errors.New("invalid project_id")
+		}
+		return service.ShotVideoJob{}, false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, true, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotVideoJob{}, true, false, false, errors.New("invalid shot_id")
+		}
+		return service.ShotVideoJob{}, true, false, false, err
+	}
+
+	const q = `
+SELECT
+  j.id::text,
+  j.status::text,
+  j.mode::text,
+  j.model_id::text,
+  j.duration_seconds,
+  j.first_frame_image_id::text,
+  j.last_frame_image_id::text,
+  j.created_at
+FROM shot_video_jobs j
+WHERE j.id = $1::uuid
+  AND j.shot_id = $2::uuid
+`
+	var job service.ShotVideoJob
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, q, jobID, shotID).Scan(
+		&job.ID,
+		&job.Status,
+		&job.Mode,
+		&job.ModelID,
+		&job.DurationSeconds,
+		&job.FirstFrameImageID,
+		&job.LastFrameImageID,
+		&createdAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, true, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotVideoJob{}, true, true, false, errors.New("invalid job_id")
+		}
+		return service.ShotVideoJob{}, true, true, false, err
+	}
+	job.CreatedAt = createdAt
+
+	return job, true, true, true, nil
+}
+
 func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, sceneSettingID *string) (service.Shot, error) {
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)

@@ -73,6 +73,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/scenes/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.DeleteScene)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/items/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.DeleteItem)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/settings", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.Create)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/setting-generation-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.GetGenerationJob)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.Delete)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/selected-image", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.PutSelectedImage)))
 
@@ -86,11 +87,13 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	// - Shot image generation & images
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateImageJob)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetImageJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListImages)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images/{imageId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.DeleteImage)))
 
 	// - Shot video generation & videos, and adoption
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateVideoJob)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetVideoJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListVideos)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/adopted-video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.AdoptVideo)))
 

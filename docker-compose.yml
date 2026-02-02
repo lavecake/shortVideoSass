@@ -13,6 +13,9 @@ services:
       JWT_ISSUER: ${JWT_ISSUER:-inspoflow}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-604800}
       AUTO_MIGRATE: "0"
+      # AI service (script parsing). If the AI service runs on the host machine,
+      # containers should use host.docker.internal instead of 127.0.0.1.
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://host.docker.internal:8000}
       # Payments (Alipay)
       ALIPAY_APP_ID: ${ALIPAY_APP_ID}
       ALIPAY_GATEWAY_URL: ${ALIPAY_GATEWAY_URL:-https://openapi.alipay.com/gateway.do}

@@ -42,6 +42,7 @@ type SettingImage struct {
 
 type SettingGenerationJob struct {
 	ID          string
+	SettingID   string
 	Status      string
 	ModelID     *string
 	Prompt      string
@@ -50,8 +51,9 @@ type SettingGenerationJob struct {
 }
 
 type SettingRepo interface {
-	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]Setting, bool, error)
+	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]Setting, bool, error)
 	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (Setting, SettingGenerationJob, bool, error)
+	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
@@ -65,7 +67,7 @@ func NewSettingService(repo SettingRepo) *SettingService {
 	return &SettingService{repo: repo}
 }
 
-func (s *SettingService) List(ctx context.Context, userID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]Setting, error) {
+func (s *SettingService) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]Setting, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
@@ -85,6 +87,17 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 		}
 	}
 
+	if name != nil {
+		n := strings.TrimSpace(*name)
+		if n == "" {
+			name = nil
+		} else if len([]rune(n)) > 200 {
+			return nil, errors.New("name is too long")
+		} else {
+			name = &n
+		}
+	}
+
 	if limit != nil && *limit > 20 {
 		return nil, errors.New("limit must be <= 20")
 	}
@@ -95,7 +108,7 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, ok, err := s.repo.ListByProject(ctx, userID, projectID, settingType, includeImages, limit, offset)
+	items, ok, err := s.repo.ListByProject(ctx, userID, projectID, settingType, name, includeImages, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +217,31 @@ func (s *SettingService) Create(ctx context.Context, userID string, projectID st
 
 	job.Prompt = strings.TrimSpace(job.Prompt)
 	return item, job, nil
+}
+
+func (s *SettingService) GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (SettingGenerationJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return SettingGenerationJob{}, errors.New("project_id is required")
+	}
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return SettingGenerationJob{}, errors.New("job_id is required")
+	}
+
+	job, projectOK, jobOK, err := s.repo.GetGenerationJobByID(ctx, userID, projectID, jobID)
+	if err != nil {
+		return SettingGenerationJob{}, err
+	}
+	if !projectOK {
+		return SettingGenerationJob{}, errors.New("project not found")
+	}
+	if !jobOK {
+		return SettingGenerationJob{}, errors.New("setting generation job not found")
+	}
+
+	job.Prompt = strings.TrimSpace(job.Prompt)
+	return job, nil
 }
 
 func (s *SettingService) SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (SettingImage, error) {

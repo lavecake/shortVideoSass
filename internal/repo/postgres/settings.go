@@ -138,6 +138,7 @@ RETURNING
 		}
 		return service.Setting{}, service.SettingGenerationJob{}, true, err
 	}
+	job.SettingID = s.ID
 	job.CreatedAt = jobCreatedAt
 
 	if err := tx.Commit(ctx); err != nil {
@@ -147,7 +148,70 @@ RETURNING
 	return s, job, true, nil
 }
 
-func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
+func (r *SettingRepo) GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (service.SettingGenerationJob, bool, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, false, false, nil
+		}
+		return service.SettingGenerationJob{}, false, false, err
+	}
+
+	const q = `
+SELECT
+  j.id::text,
+  j.setting_id::text,
+  j.status::text,
+  j.model_id::text,
+  j.prompt,
+  j.output_count,
+  j.created_at
+FROM setting_generation_jobs j
+JOIN settings s ON s.id = j.setting_id
+WHERE s.project_id = $1::uuid
+  AND j.id = $2::uuid
+`
+	var job service.SettingGenerationJob
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, q, projectID, jobID).Scan(
+		&job.ID,
+		&job.SettingID,
+		&job.Status,
+		&job.ModelID,
+		&job.Prompt,
+		&job.OutputCount,
+		&createdAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.SettingGenerationJob{}, true, false, errors.New("invalid job_id")
+		}
+		return service.SettingGenerationJob{}, true, false, err
+	}
+	job.CreatedAt = createdAt
+
+	return job, true, true, nil
+}
+
+func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
 	const qCheck = `
 SELECT 1
 FROM projects p
@@ -204,6 +268,10 @@ WHERE s.project_id = $1::uuid
 	if settingType != nil {
 		args = append(args, *settingType)
 		sb.WriteString(fmt.Sprintf(" AND s.type = $%d::setting_type", len(args)))
+	}
+	if name != nil {
+		args = append(args, *name)
+		sb.WriteString(fmt.Sprintf(" AND s.name ILIKE '%%' || $%d || '%%'", len(args)))
 	}
 
 	sb.WriteString(`

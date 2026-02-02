@@ -28,6 +28,23 @@ cp .env.example .env
 go run ./cmd/api
 ```
 
+## AI 服务（脚本解析）
+
+项目里“解析剧本/脚本”的能力依赖一个**外部 AI 服务**（本仓库不包含该服务实现）。
+
+- 后端通过环境变量 `AI_SERVICE_URL` 访问该服务（默认值：`http://127.0.0.1:8000`，见 `internal/config/config.go`）。
+- 该 AI 服务需要提供接口：
+  - `POST /api/v1/process`
+  - `POST /api/v1/process/upload?url=...`
+
+常见踩坑点：如果你的 Go API 跑在 Docker 容器里，但 AI 服务跑在宿主机（非 Docker），那么容器里访问 `127.0.0.1:8000` 指向的是**容器自身**，会连不上；应该改成：
+
+```bash
+AI_SERVICE_URL=http://host.docker.internal:8000
+```
+
+并且确保 AI 服务监听在可被容器访问的地址（通常需要用 `0.0.0.0:8000` 监听，而不是只监听 `127.0.0.1:8000`）。
+
 ## 写入 models 表（模型列表配置）
 
 `models` 表用于给前端提供“可选模型列表”（`GET /api/v1/config`），也会被生成任务记录引用。
