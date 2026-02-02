@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
+
+	"inspoflow/internal/pkg/ai"
 )
 
 type Project struct {
@@ -40,11 +43,21 @@ type ProjectRepo interface {
 }
 
 type ProjectService struct {
-	repo ProjectRepo
+	repo        ProjectRepo
+	settingRepo SettingRepo
+	episodeRepo EpisodeRepo
+	shotRepo    ShotRepo
+	ai          *ai.Client
 }
 
-func NewProjectService(repo ProjectRepo) *ProjectService {
-	return &ProjectService{repo: repo}
+func NewProjectService(repo ProjectRepo, settingRepo SettingRepo, episodeRepo EpisodeRepo, shotRepo ShotRepo, aiClient *ai.Client) *ProjectService {
+	return &ProjectService{
+		repo:        repo,
+		settingRepo: settingRepo,
+		episodeRepo: episodeRepo,
+		shotRepo:    shotRepo,
+		ai:          aiClient,
+	}
 }
 
 func (s *ProjectService) List(ctx context.Context, userID string, limit *int32, offset *int32) ([]Project, error) {
@@ -301,4 +314,139 @@ func (s *ProjectService) UpdateTeamMember(ctx context.Context, userID string, pr
 		return ProjectTeamMember{}, errors.New("member not found")
 	}
 	return item, nil
+}
+
+func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	if episodeNo <= 0 {
+		return errors.New("episode_no must be > 0")
+	}
+
+	// 0. Verify project ownership/existence
+	_, ok, err := s.repo.GetByIDAndOwner(ctx, userID, projectID)
+	if err != nil {
+		return fmt.Errorf("check project: %w", err)
+	}
+	if !ok {
+		return errors.New("project not found or permission denied")
+	}
+
+	// 1. Call AI Service
+	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, "anime")
+	if err != nil {
+		return fmt.Errorf("ai process: %w", err)
+	}
+
+	// 2. Save Entities (Settings)
+	// Map from AI Entity ID (e.g. CHAR_001) to Database UUID
+	entityIDMap := make(map[string]string)
+
+	for key, ent := range resp.Entities {
+		var settingType string
+		switch strings.ToLower(ent.Type) {
+		case "character":
+			settingType = "character"
+		case "scene":
+			settingType = "scene"
+		case "prop", "item":
+			settingType = "item"
+		default:
+			// Skip unknown types or map to item?
+			continue
+		}
+
+		// Use the AI name as the unique key for upsert (ProjectID + Type + Name)
+		// Assuming ent.Name is populated.
+
+		// Prompt?
+		var prompt *string
+		if resp.Prompts != nil {
+			if p, ok := resp.Prompts.Entities[key]; ok {
+				// Construct a prompt string from asset prompts + identity
+				fullPrompt := p.IdentityPrompt
+				if len(p.AssetPrompts) > 0 {
+					fullPrompt += "\n" + strings.Join(p.AssetPrompts, "\n")
+				}
+				if fullPrompt != "" {
+					prompt = &fullPrompt
+				}
+			}
+		}
+
+		sEnt, err := s.settingRepo.Upsert(ctx, projectID, settingType, ent.Name, &ent.Brief, prompt)
+		if err != nil {
+			return fmt.Errorf("save entity %s: %w", ent.Name, err)
+		}
+		entityIDMap[key] = sEnt.ID
+	}
+
+	// 3. Create Episode
+	// We assume EpisodeNo is passed from request
+	ep, err := s.episodeRepo.Create(ctx, projectID, episodeNo, nil)
+	if err != nil {
+		// If duplicate episode no, maybe fetch existing?
+		// For MVP, if it fails, we might error out or we should perhaps List and Get.
+		// Since simple Create might fail on unique constraint.
+		// For now, let's assume clean slate or we can ignore unique error if we find it.
+		// Better: List matching episode or handle error.
+		// Let's defer to a simple implementation: try create, if error, list and pick first.
+
+		// Attempt to list to see if it exists
+		existing, ok, listErr := s.episodeRepo.ListByProject(ctx, userID, projectID, nil, nil)
+		if listErr == nil && ok && len(existing) > 0 {
+			// Use the first one or find episode matching No
+			found := false
+			for _, e := range existing {
+				if e.EpisodeNo == episodeNo {
+					ep = e
+					found = true
+					break
+				}
+			}
+			if !found {
+				// Should have been created? return original error
+				return fmt.Errorf("create episode: %w", err)
+			}
+		} else {
+			return fmt.Errorf("create episode: %w", err)
+		}
+	}
+
+	// 4. Save Shots
+	// 4.1. Clean up existing shots for this episode to avoid collision on re-parse
+	if err := s.shotRepo.DeleteByEpisodeID(ctx, ep.ID); err != nil {
+		return fmt.Errorf("cleanup shots: %w", err)
+	}
+
+	for _, shot := range resp.Shots {
+		var sceneSettingID *string
+
+		// Find scene ref
+		for _, refKey := range shot.EntityRefs {
+			if dbID, ok := entityIDMap[refKey]; ok {
+				// Check if this entity is a scene?
+				// We need to know the type from the Entity map.
+				if ent, ok := resp.Entities[refKey]; ok && strings.ToLower(ent.Type) == "scene" {
+					id := dbID
+					sceneSettingID = &id
+					break
+				}
+			}
+		}
+
+		desc := shot.VisualDescription
+		if shot.Dialogue != "" {
+			desc += "\n\nDialogue: " + shot.Dialogue
+		}
+
+		_, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, sceneSettingID)
+		if err != nil {
+			return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
+		}
+	}
+
+	return nil
 }

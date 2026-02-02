@@ -21,6 +21,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	authHandler := handlers.NewAuthHandler(svcs.Auth)
 	userHandler := handlers.NewUserHandler(svcs.Users)
+	// Projects
 	projectHandler := handlers.NewProjectHandler(svcs.Projects)
 	episodeHandler := handlers.NewEpisodeHandler(svcs.Episodes)
 	shotHandler := handlers.NewShotHandler(svcs.Shots)
@@ -60,6 +61,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/team-members", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.AddTeamMember)))
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.PatchTeamMember)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.DeleteTeamMember)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/parse", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Parse)))
 
 	// - Settings:             /api/v1/projects/{projectId}/settings
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/settings", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.List)))

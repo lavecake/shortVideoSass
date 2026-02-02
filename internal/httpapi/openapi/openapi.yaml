@@ -667,6 +667,32 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/projects/{projectId}/parse:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Parse script into project structured data
+      description: |
+        Calls AI service to parse a script (from a URL) into characters, scenes, props, episodes, and shots.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParseScriptRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeOk"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/settings:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -2291,6 +2317,24 @@ components:
         created_at:
           type: string
           format: date-time
+
+    ParseScriptItem:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: Public URL of the script text file.
+        episode_no:
+          type: integer
+          description: Episode number to parse into (default 1).
+          minimum: 1
+          nullable: true
+
+    ParseScriptRequest:
+      type: array
+      items:
+        $ref: "#/components/schemas/ParseScriptItem"
 
     EnvelopeShotVideoJob:
       type: object

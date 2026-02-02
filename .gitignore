@@ -4,3 +4,5 @@ bin/
 tmp/
 .cache/
 *.log
+*.idea/
+.gitignore

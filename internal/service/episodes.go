@@ -16,6 +16,7 @@ type Episode struct {
 
 type EpisodeRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]Episode, bool, error)
+	Create(ctx context.Context, projectID string, episodeNo int32, title *string) (Episode, error)
 }
 
 type EpisodeService struct {
@@ -62,4 +63,3 @@ func (s *EpisodeService) List(ctx context.Context, userID string, projectID stri
 
 	return items, nil
 }
-

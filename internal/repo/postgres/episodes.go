@@ -79,3 +79,22 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 	return out, true, rows.Err()
 }
 
+func (r *EpisodeRepo) Create(ctx context.Context, projectID string, episodeNo int32, title *string) (service.Episode, error) {
+	const qInsert = `
+INSERT INTO episodes (project_id, episode_no, title)
+VALUES ($1::uuid, $2, nullif($3::text, ''))
+RETURNING id::text, episode_no, title, created_at
+`
+	var e service.Episode
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, qInsert, projectID, episodeNo, title).Scan(
+		&e.ID,
+		&e.EpisodeNo,
+		&e.Title,
+		&createdAt,
+	); err != nil {
+		return service.Episode{}, err
+	}
+	e.CreatedAt = createdAt
+	return e, nil
+}

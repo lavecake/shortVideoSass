@@ -16,14 +16,17 @@ import (
 
 type ProjectService interface {
 	List(ctx context.Context, userID string, limit *int32, offset *int32) ([]service.Project, error)
-	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
+	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (service.Project, error)
 	Delete(ctx context.Context, userID string, projectID string) error
+
 	ListTeamMembers(ctx context.Context, userID string, projectID string) ([]service.ProjectTeamMember, error)
 	AddTeamMember(ctx context.Context, userID string, projectID string, name string, phone string, remark *string) (service.ProjectTeamMember, error)
 	UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, error)
 	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
+
+	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32) error
 }
 
 type ProjectHandler struct {
@@ -50,17 +53,24 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
+
 	limit, offset, err := parseLimitOffset(r)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+
 	items, err := h.svc.List(r.Context(), userID, limit, offset)
 	if err != nil {
-		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	response.OK(w, mapProjects(items))
+
+	out := make([]ProjectDTO, len(items))
+	for i, item := range items {
+		out[i] = mapProject(item)
+	}
+	response.OK(w, out)
 }
 
 type CreateProjectRequest struct {
@@ -76,17 +86,27 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
+
 	var req CreateProjectRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
+
+	if req.Name == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "name is required")
+		return
+	}
+	if req.AspectRatio == "" {
+		req.AspectRatio = "r9_16"
+	}
+
 	item, err := h.svc.Create(r.Context(), userID, req.Name, req.AspectRatio, req.StyleCode, req.CoverURL)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	response.Created(w, mapProject(item))
+	response.OK(w, mapProject(item))
 }
 
 func (h *ProjectHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -96,13 +116,14 @@ func (h *ProjectHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := r.PathValue("projectId")
-	if projectID == "" {
-		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
-		return
-	}
+
 	item, err := h.svc.Get(r.Context(), userID, projectID)
 	if err != nil {
-		response.Err(w, http.StatusNotFound, "not_found", err.Error())
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	response.OK(w, mapProject(item))
@@ -146,12 +167,13 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := r.PathValue("projectId")
-	if projectID == "" {
-		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
-		return
-	}
+
 	if err := h.svc.Delete(r.Context(), userID, projectID); err != nil {
-		response.Err(w, http.StatusNotFound, "not_found", err.Error())
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	response.OK(w, map[string]any{"ok": true})
@@ -307,6 +329,55 @@ func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	response.OK(w, mapProjectTeamMember(item))
+}
+
+type ParseScriptItem struct {
+	URL       string `json:"url"`
+	EpisodeNo *int32 `json:"episode_no"`
+}
+
+type ParseScriptRequest []ParseScriptItem
+
+func (h *ProjectHandler) Parse(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	var req ParseScriptRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	if len(req) == 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "empty request list")
+		return
+	}
+
+	// Loop process
+	for i, item := range req {
+		if item.URL == "" {
+			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: url is required", i))
+			return
+		}
+		episodeNo := int32(1)
+		if item.EpisodeNo != nil && *item.EpisodeNo > 0 {
+			episodeNo = *item.EpisodeNo
+		}
+
+		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, episodeNo); err != nil {
+			response.Err(w, http.StatusInternalServerError, "internal_error", fmt.Sprintf("index %d: %v", i, err))
+			return
+		}
+	}
+	response.OK(w, map[string]any{"ok": true})
 }
 
 func mapProjectTeamMember(m service.ProjectTeamMember) ProjectTeamMemberDTO {

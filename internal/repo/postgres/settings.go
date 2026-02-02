@@ -479,3 +479,43 @@ WHERE id = $1::uuid
 	}
 	return true, true, true, nil
 }
+
+func (r *SettingRepo) Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (service.Setting, error) {
+	const qUpsert = `
+INSERT INTO settings (project_id, type, name, description, origin, generation_prompt)
+VALUES ($1::uuid, $2::setting_type, $3, nullif($4::text, ''), 'manual'::setting_origin, nullif($5::text, ''))
+ON CONFLICT (project_id, type, name) WHERE deleted_at IS NULL
+DO UPDATE SET
+  description = COALESCE(EXCLUDED.description, settings.description),
+  generation_prompt = COALESCE(EXCLUDED.generation_prompt, settings.generation_prompt),
+  updated_at = now()
+RETURNING
+  id::text,
+  type::text,
+  name,
+  description,
+  origin::text,
+  generation_prompt,
+  preferred_model_id::text,
+  created_at,
+  updated_at
+`
+	var s service.Setting
+	var createdAt, updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, qUpsert, projectID, settingType, name, description, prompt).Scan(
+		&s.ID,
+		&s.Type,
+		&s.Name,
+		&s.Description,
+		&s.Origin,
+		&s.GenerationPrompt,
+		&s.PreferredModelID,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		return service.Setting{}, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+	return s, nil
+}

@@ -30,7 +30,12 @@ type Config struct {
 
 	AutoMigrate bool
 
-	Alipay AlipayConfig
+	Alipay    AlipayConfig
+	AIService AIServiceConfig
+}
+
+type AIServiceConfig struct {
+	URL string
 }
 
 func FromEnv() Config {
@@ -53,6 +58,9 @@ func FromEnv() Config {
 			ReconcileEnabled:  getenvBool("ALIPAY_RECONCILE_ENABLED", false),
 			ReconcileInterval: time.Duration(getenvInt("ALIPAY_RECONCILE_INTERVAL_SECONDS", 60)) * time.Second,
 			ReconcileLimit:    getenvInt("ALIPAY_RECONCILE_LIMIT", 10),
+		},
+		AIService: AIServiceConfig{
+			URL: getenv("AI_SERVICE_URL", "http://127.0.0.1:8000"),
 		},
 	}
 }

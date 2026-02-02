@@ -1061,3 +1061,37 @@ RETURNING
 
 	return job, true, true, firstOK, lastOK, nil
 }
+
+func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, sceneSettingID *string) (service.Shot, error) {
+	const qInsert = `
+INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
+VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
+RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::text, created_at, updated_at
+`
+	var s service.Shot
+	var createdAt, updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, qInsert, episodeID, sortIndex, shotNo, description, sceneSettingID).Scan(
+		&s.ID,
+		&s.SortIndex,
+		&s.ShotNo,
+		&s.Description,
+		&s.Status,
+		&s.SceneSettingID,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		return service.Shot{}, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+	return s, nil
+}
+
+func (r *ShotRepo) DeleteByEpisodeID(ctx context.Context, episodeID string) error {
+	const qDelete = `
+DELETE FROM shots
+WHERE episode_id = $1::uuid
+`
+	_, err := r.pool.Exec(ctx, qDelete, episodeID)
+	return err
+}
