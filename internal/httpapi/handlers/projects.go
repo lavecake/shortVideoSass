@@ -19,7 +19,6 @@ type ProjectService interface {
 	List(ctx context.Context, userID string, query *string, limit *int32, offset *int32) ([]service.Project, error)
 	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Get(ctx context.Context, userID string, projectID string) (service.Project, error)
-	Create(ctx context.Context, userID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error)
 	Update(ctx context.Context, userID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (service.Project, error)
 	Delete(ctx context.Context, userID string, projectID string) error
 	ListTeamMembers(ctx context.Context, userID string, projectID string) ([]service.ProjectTeamMember, error)
