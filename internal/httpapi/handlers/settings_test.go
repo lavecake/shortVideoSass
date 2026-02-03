@@ -13,14 +13,14 @@ import (
 )
 
 type settingServiceStub struct {
-	listFn func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	listFn func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
 }
 
-func (s *settingServiceStub) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
+func (s *settingServiceStub) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
 	if s.listFn == nil {
 		return nil, nil
 	}
-	return s.listFn(ctx, userID, projectID, settingType, name, includeImages, selectedImagesOnly, limit, offset)
+	return s.listFn(ctx, userID, projectID, settingType, name, includeImages, selectedImagesOnly, selectedSettingsOnly, limit, offset)
 }
 
 func (s *settingServiceStub) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, error) {
@@ -57,23 +57,27 @@ func TestListCharacters_ImagesQueryFlags(t *testing.T) {
 		imagesQuery       string
 		wantIncludeImages bool
 		wantSelectedOnly  bool
+		wantSettingsOnly  bool
 	}{
-		{name: "default", imagesQuery: "", wantIncludeImages: false, wantSelectedOnly: false},
-		{name: "all", imagesQuery: "all", wantIncludeImages: true, wantSelectedOnly: false},
-		{name: "selected", imagesQuery: "selected", wantIncludeImages: true, wantSelectedOnly: true},
+		{name: "default", imagesQuery: "", wantIncludeImages: false, wantSelectedOnly: false, wantSettingsOnly: false},
+		{name: "all", imagesQuery: "all", wantIncludeImages: true, wantSelectedOnly: false, wantSettingsOnly: false},
+		{name: "selected", imagesQuery: "selected", wantIncludeImages: true, wantSelectedOnly: true, wantSettingsOnly: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
 			svc := &settingServiceStub{
-				listFn: func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
+				listFn: func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
 					called = true
 					if includeImages != tt.wantIncludeImages {
 						t.Fatalf("includeImages=%v, want %v", includeImages, tt.wantIncludeImages)
 					}
 					if selectedImagesOnly != tt.wantSelectedOnly {
 						t.Fatalf("selectedImagesOnly=%v, want %v", selectedImagesOnly, tt.wantSelectedOnly)
+					}
+					if selectedSettingsOnly != tt.wantSettingsOnly {
+						t.Fatalf("selectedSettingsOnly=%v, want %v", selectedSettingsOnly, tt.wantSettingsOnly)
 					}
 					return []service.Setting{}, nil
 				},

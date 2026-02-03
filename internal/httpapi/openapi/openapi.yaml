@@ -719,7 +719,7 @@ paths:
         - name: images
           in: query
           required: false
-          description: Include images data (`selected` includes selected images only; `all` includes all images).
+          description: Include images data (`selected` returns only settings with a selected image, and includes selected images only; `all` includes all images).
           schema:
             type: string
             enum: [selected, all]
@@ -812,7 +812,7 @@ paths:
         - name: images
           in: query
           required: false
-          description: Include images data (`selected` includes selected images only; `all` includes all images).
+          description: Include images data (`selected` returns only settings with a selected image, and includes selected images only; `all` includes all images).
           schema:
             type: string
             enum: [selected, all]
@@ -874,7 +874,7 @@ paths:
         - name: images
           in: query
           required: false
-          description: Include images data (`selected` includes selected images only; `all` includes all images).
+          description: Include images data (`selected` returns only settings with a selected image, and includes selected images only; `all` includes all images).
           schema:
             type: string
             enum: [selected, all]
@@ -936,7 +936,7 @@ paths:
         - name: images
           in: query
           required: false
-          description: Include images data (`selected` includes selected images only; `all` includes all images).
+          description: Include images data (`selected` returns only settings with a selected image, and includes selected images only; `all` includes all images).
           schema:
             type: string
             enum: [selected, all]

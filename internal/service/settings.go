@@ -51,7 +51,7 @@ type SettingGenerationJob struct {
 }
 
 type SettingRepo interface {
-	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]Setting, bool, error)
+	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]Setting, bool, error)
 	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (Setting, SettingGenerationJob, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
@@ -70,7 +70,7 @@ func NewSettingService(repo SettingRepo) *SettingService {
 	return &SettingService{repo: repo}
 }
 
-func (s *SettingService) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]Setting, error) {
+func (s *SettingService) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]Setting, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
@@ -111,7 +111,7 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, ok, err := s.repo.ListByProject(ctx, userID, projectID, settingType, name, includeImages, selectedImagesOnly, limit, offset)
+	items, ok, err := s.repo.ListByProject(ctx, userID, projectID, settingType, name, includeImages, selectedImagesOnly, selectedSettingsOnly, limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -211,7 +211,7 @@ WHERE s.project_id = $1::uuid
 	return job, true, true, nil
 }
 
-func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
+func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
 	const qCheck = `
 SELECT 1
 FROM projects p
@@ -263,6 +263,9 @@ LEFT JOIN assets a ON a.id = sel.asset_id
 WHERE s.project_id = $1::uuid
   AND s.deleted_at IS NULL
 `)
+	if selectedSettingsOnly {
+		sb.WriteString("  AND sel.id IS NOT NULL\n")
+	}
 
 	args := []any{projectID}
 	if settingType != nil {
