@@ -1313,6 +1313,28 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotDetail"
                   - $ref: "#/components/schemas/EnvelopeError"
+    patch:
+      tags: [Shots]
+      summary: Update shot description
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchShotRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShot"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     delete:
       tags: [Shots]
       summary: Delete shot
@@ -2973,6 +2995,15 @@ components:
           nullable: true
           description: Required when anchor_shot_id is provided.
           enum: [before, after]
+
+    PatchShotRequest:
+      type: object
+      required: [description]
+      properties:
+        description:
+          type: string
+          nullable: true
+          description: Shot description; use empty string to clear.
 
     ReorderShotsRequest:
       type: object

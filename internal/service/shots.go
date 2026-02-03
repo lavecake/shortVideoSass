@@ -9,14 +9,14 @@ import (
 )
 
 type Shot struct {
-	ID             string
-	SortIndex      int32
-	ShotNo         *int32
-	Description    *string
-	Cover          *string
-	Status         string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID          string
+	SortIndex   int32
+	ShotNo      *int32
+	Description *string
+	Cover       *string
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type ShotRepo interface {
@@ -24,6 +24,7 @@ type ShotRepo interface {
 	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string) (Shot, bool, bool, error)
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
+	UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (Shot, bool, bool, error)
 	ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListItems(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
@@ -193,6 +194,47 @@ func (s *ShotService) CreateByEpisode(ctx context.Context, userID string, projec
 	}
 	if !episodeOK {
 		return Shot{}, errors.New("episode not found")
+	}
+
+	if out.Description != nil {
+		d := strings.TrimSpace(*out.Description)
+		if d == "" {
+			out.Description = nil
+		} else {
+			out.Description = &d
+		}
+	}
+	return out, nil
+}
+
+func (s *ShotService) UpdateDescription(ctx context.Context, userID string, projectID string, shotID string, description *string) (Shot, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Shot{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return Shot{}, errors.New("shot_id is required")
+	}
+
+	if description != nil {
+		d := strings.TrimSpace(*description)
+		if d == "" {
+			description = nil
+		} else {
+			description = &d
+		}
+	}
+
+	out, projectOK, shotOK, err := s.repo.UpdateDescription(ctx, userID, projectID, shotID, description)
+	if err != nil {
+		return Shot{}, err
+	}
+	if !projectOK {
+		return Shot{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return Shot{}, errors.New("shot not found")
 	}
 
 	if out.Description != nil {

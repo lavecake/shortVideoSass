@@ -209,11 +209,14 @@ func seedProject(ctx context.Context, tx pgx.Tx, userID, projectID string) (seed
 				}
 				sceneID = &id
 			}
-			shotID, err := ensureShot(ctx, tx, episodeID, shot, sceneID)
+			shotID, err := ensureShot(ctx, tx, episodeID, shot)
 			if err != nil {
 				return counts, fmt.Errorf("insert shot %d/%d: %w", ep.EpisodeNo, shot.SortIndex, err)
 			}
 			counts.Shots++
+			if err := replaceShotScenes(ctx, tx, shotID, sceneID); err != nil {
+				return counts, fmt.Errorf("replace shot scenes %d/%d: %w", ep.EpisodeNo, shot.SortIndex, err)
+			}
 
 			for _, key := range shot.CharacterKeys {
 				settingID, ok := settingIDs[key]
@@ -365,25 +368,45 @@ RETURNING id::text
 	return id, nil
 }
 
-func ensureShot(ctx context.Context, tx pgx.Tx, episodeID string, seed shotSeed, sceneID *string) (string, error) {
+func ensureShot(ctx context.Context, tx pgx.Tx, episodeID string, seed shotSeed) (string, error) {
 	description := strings.TrimSpace(seed.Description)
 
 	const q = `
-INSERT INTO shots (episode_id, sort_index, shot_no, description, status, scene_setting_id)
-VALUES ($1::uuid, $2, $3, nullif($4, ''), $5::shot_status, $6::uuid)
+INSERT INTO shots (episode_id, sort_index, shot_no, description, status)
+VALUES ($1::uuid, $2, $3, nullif($4, ''), $5::shot_status)
 ON CONFLICT (episode_id, sort_index) DO UPDATE
 SET shot_no = EXCLUDED.shot_no,
     description = EXCLUDED.description,
     status = EXCLUDED.status,
-    scene_setting_id = EXCLUDED.scene_setting_id,
     updated_at = now()
 RETURNING id::text
 `
 	var id string
-	if err := tx.QueryRow(ctx, q, episodeID, seed.SortIndex, seed.ShotNo, description, seed.Status, sceneID).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, q, episodeID, seed.SortIndex, seed.ShotNo, description, seed.Status).Scan(&id); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+func replaceShotScenes(ctx context.Context, tx pgx.Tx, shotID string, sceneID *string) error {
+	const qDelete = `
+DELETE FROM shot_scenes
+WHERE shot_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qDelete, shotID); err != nil {
+		return err
+	}
+	if sceneID == nil {
+		return nil
+	}
+
+	const qInsert = `
+INSERT INTO shot_scenes (shot_id, setting_id)
+VALUES ($1::uuid, $2::uuid)
+ON CONFLICT DO NOTHING
+`
+	_, err := tx.Exec(ctx, qInsert, shotID, *sceneID)
+	return err
 }
 
 func ensureShotCharacter(ctx context.Context, tx pgx.Tx, shotID, settingID string) error {

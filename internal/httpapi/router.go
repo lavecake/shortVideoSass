@@ -92,6 +92,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateByEpisode)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots/order", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ReorderByEpisode)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.Get)))
+	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.Patch)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/scenes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListScenes)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/characters", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListCharacters)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/items", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListItems)))
