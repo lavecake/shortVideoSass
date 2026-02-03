@@ -71,6 +71,7 @@ type ShotDetailShot struct {
 	Cover          *string
 	Status         string
 	AdoptedVideoID *string
+	AdoptedVideo   *ShotVideo
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }

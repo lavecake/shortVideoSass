@@ -2718,6 +2718,10 @@ components:
         adopted_video_id:
           type: string
           nullable: true
+        adopted_video:
+          allOf:
+            - $ref: "#/components/schemas/ShotVideo"
+          nullable: true
         created_at:
           type: string
           format: date-time

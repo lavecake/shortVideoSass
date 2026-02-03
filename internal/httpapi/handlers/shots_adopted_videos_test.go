@@ -15,6 +15,7 @@ import (
 
 type shotServiceStub struct {
 	listAdoptedFn       func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	getDetailFn         func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	updateDescriptionFn func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
 	updateCoverFn       func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
 }
@@ -32,7 +33,10 @@ func (s *shotServiceStub) ReorderByEpisode(ctx context.Context, userID string, p
 	panic("not implemented")
 }
 func (s *shotServiceStub) GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error) {
-	panic("not implemented")
+	if s.getDetailFn == nil {
+		return service.ShotDetail{}, nil
+	}
+	return s.getDetailFn(ctx, userID, projectID, shotID)
 }
 func (s *shotServiceStub) UpdateDescription(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error) {
 	if s.updateDescriptionFn == nil {

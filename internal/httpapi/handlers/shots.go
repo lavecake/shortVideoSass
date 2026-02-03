@@ -311,6 +311,7 @@ type ShotDetailShotDTO struct {
 	Cover          *string `json:"cover,omitempty"`
 	Status         string  `json:"status"`
 	AdoptedVideoID *string `json:"adopted_video_id,omitempty"`
+	AdoptedVideo   *ShotVideoDTO `json:"adopted_video,omitempty"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
 }
@@ -367,6 +368,17 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 		items = append(items, toSettingWithModelDTO(it))
 	}
 
+	var adoptedVideo *ShotVideoDTO
+	if item.Shot.AdoptedVideo != nil {
+		adoptedVideo = &ShotVideoDTO{
+			ID:        item.Shot.AdoptedVideo.ID,
+			AssetID:   item.Shot.AdoptedVideo.AssetID,
+			URL:       item.Shot.AdoptedVideo.URL,
+			JobID:     item.Shot.AdoptedVideo.JobID,
+			CreatedAt: item.Shot.AdoptedVideo.CreatedAt.Format(time.RFC3339),
+		}
+	}
+
 	out := ShotDetailDTO{
 		Shot: ShotDetailShotDTO{
 			ID:             item.Shot.ID,
@@ -377,6 +389,7 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 			Cover:          item.Shot.Cover,
 			Status:         item.Shot.Status,
 			AdoptedVideoID: item.Shot.AdoptedVideoID,
+			AdoptedVideo:   adoptedVideo,
 			CreatedAt:      item.Shot.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:      item.Shot.UpdatedAt.Format(time.RFC3339),
 		},

@@ -495,14 +495,26 @@ WHERE p.id = $2
 	  s.cover,
 	  s.status::text,
 	  s.adopted_video_id::text,
+	  av.id::text,
+	  av.asset_id::text,
+	  a.url,
+	  av.job_id::text,
+	  av.created_at,
 	  s.created_at,
 	  s.updated_at
 	FROM shots s
 	JOIN episodes e ON e.id = s.episode_id
+	LEFT JOIN shot_videos av ON av.id = s.adopted_video_id
+	LEFT JOIN assets a ON a.id = av.asset_id
 	WHERE s.id = $1::uuid
 	  AND e.project_id = $2::uuid
 	`
 	var shot service.ShotDetailShot
+	var adoptedVideoRowID *string
+	var adoptedVideoAssetID *string
+	var adoptedVideoURL *string
+	var adoptedVideoJobID *string
+	var adoptedVideoCreatedAt *time.Time
 	if err := r.pool.QueryRow(ctx, qShot, shotID, projectID).Scan(
 		&shot.ID,
 		&shot.EpisodeID,
@@ -512,6 +524,11 @@ WHERE p.id = $2
 		&shot.Cover,
 		&shot.Status,
 		&shot.AdoptedVideoID,
+		&adoptedVideoRowID,
+		&adoptedVideoAssetID,
+		&adoptedVideoURL,
+		&adoptedVideoJobID,
+		&adoptedVideoCreatedAt,
 		&shot.CreatedAt,
 		&shot.UpdatedAt,
 	); err != nil {
@@ -519,6 +536,16 @@ WHERE p.id = $2
 			return service.ShotDetail{}, true, false, nil
 		}
 		return service.ShotDetail{}, true, false, err
+	}
+
+	if adoptedVideoRowID != nil && adoptedVideoAssetID != nil && adoptedVideoCreatedAt != nil {
+		shot.AdoptedVideo = &service.ShotVideo{
+			ID:        *adoptedVideoRowID,
+			AssetID:   *adoptedVideoAssetID,
+			URL:       adoptedVideoURL,
+			JobID:     adoptedVideoJobID,
+			CreatedAt: *adoptedVideoCreatedAt,
+		}
 	}
 
 	detail := service.ShotDetail{
