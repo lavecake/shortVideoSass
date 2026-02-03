@@ -1507,6 +1507,126 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeShotVideo"
                   - $ref: "#/components/schemas/EnvelopeError"
 
+  /api/v1/polish/character:
+    post:
+      tags: [Polishing]
+      summary: Polish character description
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolishSimpleRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeAssetResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/polish/scene:
+    post:
+      tags: [Polishing]
+      summary: Polish scene description
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolishSimpleRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeAssetResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/polish/item:
+    post:
+      tags: [Polishing]
+      summary: Polish item description
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolishSimpleRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeAssetResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/polish/storyboard:
+    post:
+      tags: [Polishing]
+      summary: Polish storyboard frames
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolishStoryboardRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeStoryboardResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/polish/video:
+    post:
+      tags: [Polishing]
+      summary: Polish video motion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolishVideoRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeVideoResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3056,3 +3176,88 @@ components:
         remark:
           type: string
           nullable: true
+
+    PolishSimpleRequest:
+      type: object
+      required: [description]
+      properties:
+        description:
+          type: string
+          example: "A brave female general in silver armor"
+
+    PolishStoryboardRequest:
+      type: object
+      required: [scene_description, character_anchor]
+      properties:
+        scene_description:
+          type: string
+          example: "The general looks back"
+        character_anchor:
+          type: string
+          example: "Female General"
+
+    PolishVideoRequest:
+      type: object
+      required: [motion_description]
+      properties:
+        motion_description:
+          type: string
+          example: "Draws sword towards camera"
+
+    AssetResponse:
+      type: object
+      properties:
+        asset_prompt:
+          type: string
+        identity_prompt:
+          type: string
+    EnvelopeAssetResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/AssetResponse"
+
+    StoryboardResponse:
+      type: object
+      properties:
+        first_frame:
+          type: string
+        last_frame:
+          type: string
+    EnvelopeStoryboardResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/StoryboardResponse"
+
+    VideoResponse:
+      type: object
+      properties:
+        video_prompt:
+          type: string
+    EnvelopeVideoResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/VideoResponse"

@@ -12,13 +12,14 @@ import (
 )
 
 type Project struct {
-	ID          string
-	Name        string
-	AspectRatio string
-	StyleCode   string
-	CoverURL    *string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID           string
+	Name         string
+	AspectRatio  string
+	StyleCode    string
+	CoverURL     *string
+	ScriptStatus string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type ProjectTeamMember struct {
@@ -35,6 +36,8 @@ type ProjectRepo interface {
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (Project, error)
 	GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (Project, bool, error)
 	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (Project, bool, error)
+	// UpdateScriptStatus updates the script analysis status of a project.
+	UpdateScriptStatus(ctx context.Context, ownerUserID string, projectID string, status string) error
 	SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error)
 	ListTeamMembers(ctx context.Context, requesterUserID string, projectID string) ([]ProjectTeamMember, bool, error)
 	AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (ProjectTeamMember, bool, error)
@@ -358,6 +361,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	// 1. Call AI Service
 	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, "anime")
 	if err != nil {
+		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 		return fmt.Errorf("ai process: %w", err)
 	}
 
@@ -399,6 +403,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 
 		sEnt, err := s.settingRepo.Upsert(ctx, projectID, settingType, ent.Name, &ent.Brief, prompt)
 		if err != nil {
+			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 			return fmt.Errorf("save entity %s: %w", ent.Name, err)
 		}
 		entityIDMap[key] = sEnt.ID
@@ -429,9 +434,11 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 			}
 			if !found {
 				// Should have been created? return original error
+				_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 				return fmt.Errorf("create episode: %w", err)
 			}
 		} else {
+			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 			return fmt.Errorf("create episode: %w", err)
 		}
 	}
@@ -439,6 +446,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	// 4. Save Shots
 	// 4.1. Clean up existing shots for this episode to avoid collision on re-parse
 	if err := s.shotRepo.DeleteByEpisodeID(ctx, ep.ID); err != nil {
+		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 		return fmt.Errorf("cleanup shots: %w", err)
 	}
 
@@ -465,8 +473,14 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 
 		_, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, sceneSettingID)
 		if err != nil {
+			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 			return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
 		}
+	}
+
+	if err := s.repo.UpdateScriptStatus(ctx, userID, projectID, "parsed"); err != nil {
+		// Just log error? MVP: return error but the parsing effectively succeeded.
+		return fmt.Errorf("update status: %w", err)
 	}
 
 	return nil

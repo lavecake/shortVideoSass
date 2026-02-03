@@ -7,16 +7,17 @@ import (
 )
 
 type Services struct {
-	Auth     *AuthService
-	Users    *UserService
-	Projects *ProjectService
-	Episodes *EpisodeService
-	Shots    *ShotService
-	Settings *SettingService
-	Models   *ModelService
-	Credits  *CreditPackageService
-	Payments *PaymentsService
-	AI       *ai.Client
+	Auth      *AuthService
+	Users     *UserService
+	Projects  *ProjectService
+	Episodes  *EpisodeService
+	Shots     *ShotService
+	Settings  *SettingService
+	Models    *ModelService
+	Credits   *CreditPackageService
+	Payments  *PaymentsService
+	Polishing *PolishingService
+	AI        *ai.Client
 }
 
 type Repos struct {
@@ -54,6 +55,7 @@ func New(repos Repos, jwtSigner *auth.JWTSigner, cfg config.Config) *Services {
 			ReconcileInterval: cfg.Alipay.ReconcileInterval,
 			ReconcileLimit:    cfg.Alipay.ReconcileLimit,
 		}),
-		AI: aiClient,
+		Polishing: NewPolishingService(cfg.AIGC.APIKey, cfg.AIGC.BaseURL, cfg.AIGC.Model),
+		AI:        aiClient,
 	}
 }

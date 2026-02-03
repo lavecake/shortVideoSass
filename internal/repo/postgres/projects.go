@@ -21,7 +21,7 @@ type ProjectRepo struct {
 func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]service.Project, error) {
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.script_status::text, p.created_at, p.updated_at
 FROM projects p
 LEFT JOIN assets a ON a.id = p.cover_asset_id
 WHERE p.deleted_at IS NULL
@@ -65,7 +65,7 @@ ORDER BY p.updated_at DESC
 	for rows.Next() {
 		var p service.Project
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = createdAt
@@ -102,13 +102,14 @@ RETURNING
   aspect_ratio::text,
   coalesce(style_code, ''),
   (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
+  script_status::text,
   created_at,
   updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	if err := tx.QueryRow(ctx, q, ownerUserID, name, coverAssetID, aspectRatio, styleCode).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
 	); err != nil {
 		return service.Project{}, err
 	}
@@ -139,7 +140,7 @@ ON CONFLICT (project_id, user_id) DO NOTHING
 
 func (r *ProjectRepo) GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (service.Project, bool, error) {
 	const q = `
-SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.script_status::text, p.created_at, p.updated_at
 FROM projects p
 LEFT JOIN assets a ON a.id = p.cover_asset_id
 WHERE p.id = $2
@@ -157,7 +158,7 @@ WHERE p.id = $2
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx, q, ownerUserID, projectID).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -238,13 +239,14 @@ RETURNING
   aspect_ratio::text,
   coalesce(style_code, ''),
   (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
+  script_status::text,
   created_at,
   updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err = tx.QueryRow(ctx, q, requesterUserID, projectID, name, aspectRatio, styleCode, coverAssetID).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -258,6 +260,35 @@ RETURNING
 	p.CreatedAt = createdAt
 	p.UpdatedAt = updatedAt
 	return p, true, nil
+}
+
+func (r *ProjectRepo) UpdateScriptStatus(ctx context.Context, ownerUserID string, projectID string, status string) error {
+	const q = `
+UPDATE projects p
+SET
+  script_status = $3::project_script_status,
+  updated_at = now()
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	tag, err := r.pool.Exec(ctx, q, ownerUserID, projectID, status)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("project not found or permission denied")
+	}
+	return nil
 }
 
 func (r *ProjectRepo) SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error) {

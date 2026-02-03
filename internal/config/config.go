@@ -32,10 +32,17 @@ type Config struct {
 
 	Alipay    AlipayConfig
 	AIService AIServiceConfig
+	AIGC      AIGCConfig
 }
 
 type AIServiceConfig struct {
 	URL string
+}
+
+type AIGCConfig struct {
+	BaseURL string
+	APIKey  string
+	Model   string
 }
 
 func FromEnv() Config {
@@ -60,7 +67,12 @@ func FromEnv() Config {
 			ReconcileLimit:    getenvInt("ALIPAY_RECONCILE_LIMIT", 10),
 		},
 		AIService: AIServiceConfig{
-			URL: getenv("AI_SERVICE_URL", "http://127.0.0.1:8000"),
+			URL: getenv("AI_SERVICE_URL", "http://0.0.0.0:8000"),
+		},
+		AIGC: AIGCConfig{
+			BaseURL: getenv("AIGC_BASE_URL", "https://anyaigc.xyz/v1"),
+			APIKey:  os.Getenv("AIGC_API_KEY"),
+			Model:   getenv("AIGC_MODEL", "gemini-3-flash-preview"),
 		},
 	}
 }

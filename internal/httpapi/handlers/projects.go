@@ -38,13 +38,14 @@ func NewProjectHandler(svc ProjectService) *ProjectHandler {
 }
 
 type ProjectDTO struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	AspectRatio string  `json:"aspect_ratio"`
-	StyleCode   string  `json:"style_code,omitempty"`
-	CoverURL    *string `json:"cover_url,omitempty"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	AspectRatio  string  `json:"aspect_ratio"`
+	StyleCode    string  `json:"style_code,omitempty"`
+	CoverURL     *string `json:"cover_url,omitempty"`
+	ScriptStatus string  `json:"script_status"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
 }
 
 func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -393,13 +394,14 @@ func mapProjects(items []service.Project) []ProjectDTO {
 
 func mapProject(p service.Project) ProjectDTO {
 	return ProjectDTO{
-		ID:          p.ID,
-		Name:        p.Name,
-		AspectRatio: p.AspectRatio,
-		StyleCode:   p.StyleCode,
-		CoverURL:    p.CoverURL,
-		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
+		ID:           p.ID,
+		Name:         p.Name,
+		AspectRatio:  p.AspectRatio,
+		StyleCode:    p.StyleCode,
+		CoverURL:     p.CoverURL,
+		ScriptStatus: p.ScriptStatus,
+		CreatedAt:    p.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:    p.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
