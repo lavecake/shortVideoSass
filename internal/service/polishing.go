@@ -21,12 +21,6 @@ type AssetResponse struct {
 	IdentityPrompt string `json:"identity_prompt"`
 }
 
-// StoryboardResponse 分镜首尾帧响应
-type StoryboardResponse struct {
-	FirstFrame string `json:"first_frame"`
-	LastFrame  string `json:"last_frame"`
-}
-
 // VideoResponse 视频动态指令响应
 type VideoResponse struct {
 	VideoPrompt string `json:"video_prompt"`
@@ -173,25 +167,22 @@ func (p *PolishingService) PolishItem(ctx context.Context, description string) (
 	return &res, err
 }
 
-// PolishStoryboardFrames 4. 分镜图片（首尾帧）润色
-func (p *PolishingService) PolishStoryboardFrames(ctx context.Context, sceneDesc, charAnchor string) (*StoryboardResponse, error) {
+// PolishStoryboard 4. 分镜画面润色
+func (p *PolishingService) PolishStoryboard(ctx context.Context, sceneDesc string) (*AssetResponse, error) {
 	systemPrompt := `# 角色定位 你是一位资深的 AI 漫剧分镜导演，擅长捕捉分镜中具备冲击力的画面瞬间。
-# 核心任务 基于“分镜描述”和“角色身份锚点”，润色分镜的 首帧 (first_frame) 或 尾帧 (last_frame) 中文提示词。
+# 核心任务 基于“分镜描述”，润色分镜的中文绘画提示词。
 # 润色原则
-- 资产一致性：必须强制引用提供的“角色身份锚点”，确保角色视觉连续性。
+- 画面构建：构建构图严谨、视觉纯净的画面。严禁出现任何线稿、草图痕迹、比例尺、网格线或定位辅助线。
 - 视觉具象化：严禁使用“愤怒”、“悲伤”等抽象词，必须转化为“眉头紧锁”、“眼眶微红”等具体视觉细节。
-- 状态转换：
-  - 首帧：描述动作/表情的起始状态。
-  - 尾帧：描述该分镜动作完成后的定格状态。
 - 镜头语言：开头注明镜头构图（如“特写”、“仰拍”、“全景”）。
+- 风格占位：在提示词末尾保留 [项目预选风格] 占位符。
 # 输出格式 (JSON)
 {
-  "first_frame": "首帧视觉描述（含角色锚点）, [项目预选风格]",
-  "last_frame": "尾帧视觉描述（含角色锚点）, [项目预选风格]"
+  "asset_prompt": "视觉描述, 镜头语言, 极简画面, 无辅助线, [项目预选风格]",
+  "identity_prompt": ""
 }`
-	userInput := fmt.Sprintf("分镜描述: %s\n角色身份锚点: %s", sceneDesc, charAnchor)
-	var res StoryboardResponse
-	err := p.callAI(ctx, systemPrompt, userInput, &res)
+	var res AssetResponse
+	err := p.callAI(ctx, systemPrompt, sceneDesc, &res)
 	return &res, err
 }
 
