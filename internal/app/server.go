@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -14,8 +15,15 @@ import (
 	"inspoflow/internal/service"
 )
 
-func NewServer(ctx context.Context) (*http.Server, func(), error) {
-	cfg := config.FromEnv()
+func NewServer(ctx context.Context, cfg config.Config) (*http.Server, func(), error) {
+	slog.Info(
+		"server init",
+		"http_addr", cfg.HTTPAddr,
+		"auto_migrate", cfg.AutoMigrate,
+		"ai_service_url", cfg.AIService.URL,
+		"aigc_base_url", cfg.AIGC.BaseURL,
+		"alipay_reconcile_enabled", cfg.Alipay.ReconcileEnabled,
+	)
 
 	pool, closePool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -23,10 +31,12 @@ func NewServer(ctx context.Context) (*http.Server, func(), error) {
 	}
 
 	if cfg.AutoMigrate {
+		start := time.Now()
 		if err := db.ApplySchema(ctx, pool); err != nil {
 			closePool()
 			return nil, nil, err
 		}
+		slog.Info("db schema applied", "took_ms", time.Since(start).Milliseconds())
 	}
 
 	jwtSigner, err := auth.NewJWTSigner(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTTTL)

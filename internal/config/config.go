@@ -30,9 +30,18 @@ type Config struct {
 
 	AutoMigrate bool
 
+	Log LogConfig
+
 	Alipay    AlipayConfig
 	AIService AIServiceConfig
 	AIGC      AIGCConfig
+}
+
+type LogConfig struct {
+	Level     string
+	Format    string
+	AddSource bool
+	Service   string
 }
 
 type AIServiceConfig struct {
@@ -55,6 +64,12 @@ func FromEnv() Config {
 		JWTIssuer:   getenv("JWT_ISSUER", "inspoflow"),
 		JWTTTL:      time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,
 		AutoMigrate: getenvBool("AUTO_MIGRATE", false),
+		Log: LogConfig{
+			Level:     getenv("LOG_LEVEL", "info"),
+			Format:    getenv("LOG_FORMAT", "text"),
+			AddSource: getenvBool("LOG_ADD_SOURCE", false),
+			Service:   getenv("LOG_SERVICE", "inspoflow-api"),
+		},
 		Alipay: AlipayConfig{
 			AppID:             os.Getenv("ALIPAY_APP_ID"),
 			GatewayURL:        getenv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),

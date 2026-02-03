@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -349,12 +350,23 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		return errors.New("episode_no must be > 0")
 	}
 
+	start := time.Now()
+	slog.Info(
+		"parse script started",
+		"user_id", strings.TrimSpace(userID),
+		"project_id", projectID,
+		"episode_no", episodeNo,
+		"script_url", redactURLForLog(scriptURL),
+	)
+
 	// 0. Verify project ownership/existence
 	_, ok, err := s.repo.GetByIDAndOwner(ctx, userID, projectID)
 	if err != nil {
+		slog.Error("parse script failed", "stage", "check_project", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("check project: %w", err)
 	}
 	if !ok {
+		slog.Warn("parse script rejected", "stage", "check_project", "project_id", projectID, "reason", "not_found_or_denied", "took_ms", time.Since(start).Milliseconds())
 		return errors.New("project not found or permission denied")
 	}
 
@@ -362,6 +374,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, "anime")
 	if err != nil {
 		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+		slog.Error("parse script failed", "stage", "ai_process", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("ai process: %w", err)
 	}
 
@@ -404,6 +417,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		sEnt, err := s.settingRepo.Upsert(ctx, projectID, settingType, ent.Name, &ent.Brief, prompt)
 		if err != nil {
 			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+			slog.Error("parse script failed", "stage", "save_entity", "project_id", projectID, "entity_name", ent.Name, "err", err, "took_ms", time.Since(start).Milliseconds())
 			return fmt.Errorf("save entity %s: %w", ent.Name, err)
 		}
 		entityIDMap[key] = sEnt.ID
@@ -435,10 +449,12 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 			if !found {
 				// Should have been created? return original error
 				_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+				slog.Error("parse script failed", "stage", "create_episode", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
 				return fmt.Errorf("create episode: %w", err)
 			}
 		} else {
 			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+			slog.Error("parse script failed", "stage", "create_episode", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
 			return fmt.Errorf("create episode: %w", err)
 		}
 	}
@@ -447,6 +463,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	// 4.1. Clean up existing shots for this episode to avoid collision on re-parse
 	if err := s.shotRepo.DeleteByEpisodeID(ctx, ep.ID); err != nil {
 		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+		slog.Error("parse script failed", "stage", "cleanup_shots", "project_id", projectID, "episode_id", ep.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("cleanup shots: %w", err)
 	}
 
@@ -474,14 +491,38 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		_, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, sceneSettingID)
 		if err != nil {
 			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", ep.ID, "shot_seq", shot.Sequence, "err", err, "took_ms", time.Since(start).Milliseconds())
 			return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
 		}
 	}
 
 	if err := s.repo.UpdateScriptStatus(ctx, userID, projectID, "parsed"); err != nil {
 		// Just log error? MVP: return error but the parsing effectively succeeded.
+		slog.Error("parse script status update failed", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("update status: %w", err)
 	}
 
+	slog.Info(
+		"parse script done",
+		"project_id", projectID,
+		"episode_id", ep.ID,
+		"entities", len(resp.Entities),
+		"shots", len(resp.Shots),
+		"took_ms", time.Since(start).Milliseconds(),
+	)
 	return nil
+}
+
+func redactURLForLog(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }

@@ -112,5 +112,9 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("POST "+apiV1Prefix+"/polish/storyboard", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishStoryboard)))
 	mux.Handle("POST "+apiV1Prefix+"/polish/video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishVideo)))
 
-	return mux
+	handler := http.Handler(mux)
+	handler = middleware.Recover(handler)
+	handler = middleware.WithRequestID(handler)
+	handler = middleware.AccessLog(handler)
+	return handler
 }

@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
+
+	"inspoflow/internal/reqctx"
 )
 
 type Client struct {
@@ -26,6 +31,7 @@ func NewClient(url string) *Client {
 // ProcessScript calls the synchronous processing endpoint.
 func (c *Client) ProcessScript(ctx context.Context, req ProcessRequest) (*ProcessResponse, error) {
 	url := fmt.Sprintf("%s/api/v1/process", c.baseURL)
+	start := time.Now()
 
 	bodyBytes, err := json.Marshal(req)
 	if err != nil {
@@ -38,32 +44,43 @@ func (c *Client) ProcessScript(ctx context.Context, req ProcessRequest) (*Proces
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	if rid, ok := reqctx.RequestIDFromContext(ctx); ok {
+		httpReq.Header.Set("X-Request-ID", rid)
+	}
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		slog.Error("ai service request failed", "op", "process", "err", err, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		slog.Warn("ai service unexpected status", "op", "process", "status", resp.StatusCode, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
 	var result ProcessResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		slog.Error("ai service decode failed", "op", "process", "err", err, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
+	slog.Info("ai service ok", "op", "process", "took_ms", time.Since(start).Milliseconds())
 	return &result, nil
 }
 
 // ProcessScriptFromURL calls the upload processing endpoint.
 func (c *Client) ProcessScriptFromURL(ctx context.Context, fileURL string, genre string) (*ProcessResponse, error) {
 	apiURL := fmt.Sprintf("%s/api/v1/process/upload", c.baseURL)
+	start := time.Now()
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", apiURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
+	}
+	if rid, ok := reqctx.RequestIDFromContext(ctx); ok {
+		httpReq.Header.Set("X-Request-ID", rid)
 	}
 
 	q := httpReq.URL.Query()
@@ -77,20 +94,39 @@ func (c *Client) ProcessScriptFromURL(ctx context.Context, fileURL string, genre
 
 	httpReq.Header.Set("Accept", "application/json")
 
+	redacted := redactURL(fileURL)
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		slog.Error("ai service request failed", "op", "process_upload", "file_url", redacted, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		slog.Warn("ai service unexpected status", "op", "process_upload", "file_url", redacted, "status", resp.StatusCode, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
 	var result ProcessResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		slog.Error("ai service decode failed", "op", "process_upload", "file_url", redacted, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
+	slog.Info("ai service ok", "op", "process_upload", "file_url", redacted, "took_ms", time.Since(start).Milliseconds())
 	return &result, nil
+}
+
+func redactURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }

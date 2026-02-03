@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -285,16 +285,16 @@ func (s *PaymentsService) HandleAlipayNotify(ctx context.Context, form url.Value
 	signType := strings.TrimSpace(form.Get("sign_type"))
 	sign := strings.TrimSpace(form.Get("sign"))
 
-	log.Printf(
-		"alipay_notify parsed out_trade_no=%s trade_status=%s notify_id=%s notify_type=%s trade_no=%s app_id=%s sign_type=%s has_sign=%t",
-		outTradeNo,
-		tradeStatus,
-		notifyID,
-		notifyType,
-		tradeNo,
-		appID,
-		signType,
-		sign != "",
+	slog.Info(
+		"alipay notify parsed",
+		"out_trade_no", outTradeNo,
+		"trade_status", tradeStatus,
+		"notify_id", notifyID,
+		"notify_type", notifyType,
+		"trade_no", tradeNo,
+		"app_id", appID,
+		"sign_type", signType,
+		"has_sign", sign != "",
 	)
 
 	var notifyTime *time.Time
@@ -309,13 +309,14 @@ func (s *PaymentsService) HandleAlipayNotify(ctx context.Context, form url.Value
 	buyerPayAmountFen := parseOptionalYuanFen(form.Get("buyer_pay_amount"))
 
 	canonical := alipayCanonicalStringFromValues(form, map[string]bool{"sign": true, "sign_type": true})
-	log.Printf(
-		"alipay_notify signature_debug out_trade_no=%s notify_id=%s sign_type=%s canonical=%q sign=%q",
-		outTradeNo,
-		notifyID,
-		signType,
-		canonical,
-		sign,
+	slog.Debug(
+		"alipay notify signature debug",
+		"out_trade_no", outTradeNo,
+		"notify_id", notifyID,
+		"sign_type", signType,
+		"canonical_len", len(canonical),
+		"sign_len", len(sign),
+		"sign_prefix", prefix(sign, 12),
 	)
 	isSignatureValid := signType == "RSA2" && alipayVerifyRSA2(s.alipaySigner.publicKey, canonical, sign)
 
@@ -341,40 +342,29 @@ func (s *PaymentsService) HandleAlipayNotify(ctx context.Context, form url.Value
 
 	notifyRecordID, err := s.repo.InsertAlipayNotify(ctx, rec)
 	if err != nil {
-		log.Printf("alipay_notify store_failed out_trade_no=%s notify_id=%s err=%v", outTradeNo, notifyID, err)
+		slog.Error("alipay notify store failed", "out_trade_no", outTradeNo, "notify_id", notifyID, "err", err)
 		return HandleAlipayNotifyResult{Ack: "failure"}, err
 	}
 
-	log.Printf(
-		"alipay_notify stored notify_record_id=%s out_trade_no=%s notify_id=%s signature_valid=%t",
-		notifyRecordID,
-		outTradeNo,
-		notifyID,
-		isSignatureValid,
-	)
+	slog.Info("alipay notify stored", "notify_record_id", notifyRecordID, "out_trade_no", outTradeNo, "notify_id", notifyID, "signature_valid", isSignatureValid)
 
 	processedAt := time.Now()
 	if !isSignatureValid {
 		msg := "invalid signature"
 		_ = s.repo.MarkAlipayNotifyProcessed(ctx, notifyRecordID, processedAt, &msg)
-		log.Printf(
-			"alipay_notify reject_invalid_signature notify_record_id=%s out_trade_no=%s notify_id=%s",
-			notifyRecordID,
-			outTradeNo,
-			notifyID,
-		)
+		slog.Warn("alipay notify reject invalid signature", "notify_record_id", notifyRecordID, "out_trade_no", outTradeNo, "notify_id", notifyID)
 		return HandleAlipayNotifyResult{Ack: "failure"}, nil
 	}
 	if strings.TrimSpace(s.alipayCfg.AppID) != "" && appID != "" && strings.TrimSpace(s.alipayCfg.AppID) != appID {
 		msg := "app_id mismatch"
 		_ = s.repo.MarkAlipayNotifyProcessed(ctx, notifyRecordID, processedAt, &msg)
-		log.Printf(
-			"alipay_notify reject_app_id_mismatch notify_record_id=%s out_trade_no=%s notify_id=%s expected_app_id=%s got_app_id=%s",
-			notifyRecordID,
-			outTradeNo,
-			notifyID,
-			strings.TrimSpace(s.alipayCfg.AppID),
-			appID,
+		slog.Warn(
+			"alipay notify reject app_id mismatch",
+			"notify_record_id", notifyRecordID,
+			"out_trade_no", outTradeNo,
+			"notify_id", notifyID,
+			"expected_app_id", strings.TrimSpace(s.alipayCfg.AppID),
+			"got_app_id", appID,
 		)
 		return HandleAlipayNotifyResult{Ack: "failure"}, nil
 	}
@@ -389,33 +379,15 @@ func (s *PaymentsService) HandleAlipayNotify(ctx context.Context, form url.Value
 		if applyErr != nil {
 			msg := applyErr.Error()
 			_ = s.repo.MarkAlipayNotifyProcessed(ctx, notifyRecordID, processedAt, &msg)
-			log.Printf(
-				"alipay_notify apply_trade_success_failed notify_record_id=%s out_trade_no=%s notify_id=%s err=%v",
-				notifyRecordID,
-				outTradeNo,
-				notifyID,
-				applyErr,
-			)
+			slog.Error("alipay notify apply trade success failed", "notify_record_id", notifyRecordID, "out_trade_no", outTradeNo, "notify_id", notifyID, "err", applyErr)
 			return HandleAlipayNotifyResult{Ack: "failure"}, nil
 		}
 		_ = s.repo.MarkAlipayNotifyProcessed(ctx, notifyRecordID, processedAt, nil)
-		log.Printf(
-			"alipay_notify applied_trade_success notify_record_id=%s out_trade_no=%s notify_id=%s credited=%t",
-			notifyRecordID,
-			outTradeNo,
-			notifyID,
-			credited,
-		)
+		slog.Info("alipay notify applied trade success", "notify_record_id", notifyRecordID, "out_trade_no", outTradeNo, "notify_id", notifyID, "credited", credited)
 		return HandleAlipayNotifyResult{Ack: "success"}, nil
 	default:
 		_ = s.repo.MarkAlipayNotifyProcessed(ctx, notifyRecordID, processedAt, nil)
-		log.Printf(
-			"alipay_notify processed_non_success notify_record_id=%s out_trade_no=%s notify_id=%s trade_status=%s",
-			notifyRecordID,
-			outTradeNo,
-			notifyID,
-			tradeStatus,
-		)
+		slog.Info("alipay notify processed non-success", "notify_record_id", notifyRecordID, "out_trade_no", outTradeNo, "notify_id", notifyID, "trade_status", tradeStatus)
 		return HandleAlipayNotifyResult{Ack: "success"}, nil
 	}
 }
@@ -434,7 +406,7 @@ func (s *PaymentsService) RunAlipayReconcileLoop(ctx context.Context) {
 		limit = 10
 	}
 
-	log.Printf("alipay_reconcile started interval=%s limit=%d", interval, limit)
+	slog.Info("alipay reconcile started", "interval", interval.String(), "limit", limit)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -442,7 +414,7 @@ func (s *PaymentsService) RunAlipayReconcileLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("alipay_reconcile stopped: %v", ctx.Err())
+			slog.Info("alipay reconcile stopped", "err", ctx.Err())
 			return
 		case <-ticker.C:
 			s.reconcileAlipayPendingOrdersOnce(ctx, limit)
@@ -452,11 +424,11 @@ func (s *PaymentsService) RunAlipayReconcileLoop(ctx context.Context) {
 
 func (s *PaymentsService) reconcileAlipayPendingOrdersOnce(ctx context.Context, limit int) {
 	if s.alipayInitErr != nil {
-		log.Printf("alipay_reconcile skipped: alipay init err: %v", s.alipayInitErr)
+		slog.Warn("alipay reconcile skipped", "reason", "alipay_init_error", "err", s.alipayInitErr)
 		return
 	}
 	if s.alipaySigner == nil {
-		log.Printf("alipay_reconcile skipped: alipay keys are not configured")
+		slog.Warn("alipay reconcile skipped", "reason", "missing_keys")
 		return
 	}
 
@@ -465,21 +437,21 @@ func (s *PaymentsService) reconcileAlipayPendingOrdersOnce(ctx context.Context, 
 
 	orders, err := s.repo.ListPendingOrdersForAlipayReconcile(tickCtx, limit, alipayReconcileMinAgeDefault)
 	if err != nil {
-		log.Printf("alipay_reconcile list_pending_failed err=%v", err)
+		slog.Error("alipay reconcile list pending failed", "err", err)
 		return
 	}
 	if len(orders) == 0 {
-		log.Printf("alipay_reconcile tick pending=0")
+		slog.Info("alipay reconcile tick", "pending", 0)
 		return
 	}
-	log.Printf("alipay_reconcile tick pending=%d", len(orders))
+	slog.Info("alipay reconcile tick", "pending", len(orders))
 
 	for _, o := range orders {
 		qCtx, qCancel := context.WithTimeout(tickCtx, 8*time.Second)
 		res, raw, err := s.alipayTradeQuery(qCtx, o.OutTradeNo)
 		qCancel()
 		if err != nil {
-			log.Printf("alipay_reconcile query_failed out_trade_no=%s err=%v", o.OutTradeNo, err)
+			slog.Error("alipay reconcile query failed", "out_trade_no", o.OutTradeNo, "err", err)
 			continue
 		}
 
@@ -504,22 +476,33 @@ func (s *PaymentsService) reconcileAlipayPendingOrdersOnce(ctx context.Context, 
 				res.PaidAt,
 			)
 			if applyErr != nil {
-				log.Printf("alipay_reconcile apply_failed out_trade_no=%s trade_no=%s err=%v", o.OutTradeNo, res.TradeNo, applyErr)
+				slog.Error("alipay reconcile apply failed", "out_trade_no", o.OutTradeNo, "trade_no", res.TradeNo, "err", applyErr)
 				continue
 			}
-			log.Printf("alipay_reconcile applied out_trade_no=%s trade_no=%s credited=%t", o.OutTradeNo, res.TradeNo, credited)
+			slog.Info("alipay reconcile applied", "out_trade_no", o.OutTradeNo, "trade_no", res.TradeNo, "credited", credited)
 		case "TRADE_CLOSED":
 			if err := s.repo.MarkOrderClosedByOutTradeNo(tickCtx, o.OutTradeNo, time.Now()); err != nil {
-				log.Printf("alipay_reconcile mark_closed_failed out_trade_no=%s err=%v", o.OutTradeNo, err)
+				slog.Error("alipay reconcile mark closed failed", "out_trade_no", o.OutTradeNo, "err", err)
 				continue
 			}
-			log.Printf("alipay_reconcile marked_closed out_trade_no=%s", o.OutTradeNo)
+			slog.Info("alipay reconcile marked closed", "out_trade_no", o.OutTradeNo)
 		case "WAIT_BUYER_PAY":
-			log.Printf("alipay_reconcile still_waiting out_trade_no=%s", o.OutTradeNo)
+			slog.Info("alipay reconcile still waiting", "out_trade_no", o.OutTradeNo)
 		default:
-			log.Printf("alipay_reconcile unknown_status out_trade_no=%s trade_status=%s", o.OutTradeNo, res.TradeStatus)
+			slog.Warn("alipay reconcile unknown status", "out_trade_no", o.OutTradeNo, "trade_status", res.TradeStatus)
 		}
 	}
+}
+
+func prefix(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 type alipayTradeQueryResult struct {

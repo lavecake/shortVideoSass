@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,6 +12,7 @@ import (
 
 	"inspoflow/internal/httpapi/middleware"
 	"inspoflow/internal/httpapi/response"
+	"inspoflow/internal/reqctx"
 	"inspoflow/internal/service"
 )
 
@@ -160,9 +161,10 @@ func (h *PaymentHandler) V1AlipayNotify(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
 	start := time.Now()
+	requestID, _ := reqctx.RequestIDFromContext(r.Context())
 
 	if err := r.ParseForm(); err != nil {
-		log.Printf("alipay_notify parse_form_failed remote=%s err=%v", strings.TrimSpace(r.RemoteAddr), err)
+		slog.Warn("alipay notify parse form failed", "request_id", requestID, "remote", strings.TrimSpace(r.RemoteAddr), "err", err)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("failure"))
 		return
@@ -174,38 +176,27 @@ func (h *PaymentHandler) V1AlipayNotify(w http.ResponseWriter, r *http.Request) 
 	tradeStatus := strings.TrimSpace(r.PostForm.Get("trade_status"))
 	appID := strings.TrimSpace(r.PostForm.Get("app_id"))
 	signType := strings.TrimSpace(r.PostForm.Get("sign_type"))
-	log.Printf(
-		"alipay_notify received remote=%s out_trade_no=%s trade_status=%s notify_id=%s trade_no=%s app_id=%s sign_type=%s",
-		strings.TrimSpace(r.RemoteAddr),
-		outTradeNo,
-		tradeStatus,
-		notifyID,
-		tradeNo,
-		appID,
-		signType,
+	slog.Info(
+		"alipay notify received",
+		"request_id", requestID,
+		"remote", strings.TrimSpace(r.RemoteAddr),
+		"out_trade_no", outTradeNo,
+		"trade_status", tradeStatus,
+		"notify_id", notifyID,
+		"trade_no", tradeNo,
+		"app_id", appID,
+		"sign_type", signType,
 	)
 
 	res, err := h.svc.HandleAlipayNotify(r.Context(), r.PostForm)
 	if err != nil {
-		log.Printf(
-			"alipay_notify handle_failed out_trade_no=%s notify_id=%s err=%v took=%s",
-			outTradeNo,
-			notifyID,
-			err,
-			time.Since(start),
-		)
+		slog.Error("alipay notify handle failed", "request_id", requestID, "out_trade_no", outTradeNo, "notify_id", notifyID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("failure"))
 		return
 	}
 
-	log.Printf(
-		"alipay_notify done ack=%s out_trade_no=%s notify_id=%s took=%s",
-		res.Ack,
-		outTradeNo,
-		notifyID,
-		time.Since(start),
-	)
+	slog.Info("alipay notify done", "request_id", requestID, "ack", res.Ack, "out_trade_no", outTradeNo, "notify_id", notifyID, "took_ms", time.Since(start).Milliseconds())
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(res.Ack))

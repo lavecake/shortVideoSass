@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/sashabaranov/go-openai"
+
+	"inspoflow/internal/reqctx"
 )
 
 // --- 数据结构定义 ---
@@ -30,8 +34,9 @@ type VideoResponse struct {
 
 // PolishingService 核心类
 type PolishingService struct {
-	client *openai.Client
-	model  string
+	client  *openai.Client
+	model   string
+	baseURL string
 }
 
 // NewPolishingService 构造函数
@@ -47,8 +52,9 @@ func NewPolishingService(apiKey, baseURL, model string) *PolishingService {
 	}
 
 	return &PolishingService{
-		client: openai.NewClientWithConfig(config),
-		model:  model,
+		client:  openai.NewClientWithConfig(config),
+		model:   model,
+		baseURL: baseURL,
 	}
 }
 
@@ -64,11 +70,17 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Header.Add(k, v)
 		}
 	}
+	if rid, ok := reqctx.RequestIDFromContext(req.Context()); ok {
+		req.Header.Set("X-Request-ID", rid)
+	}
 	return t.Transport.RoundTrip(req)
 }
 
 // callAI 通用内部调用逻辑
 func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent string, result interface{}) error {
+	start := time.Now()
+	requestID, _ := reqctx.RequestIDFromContext(ctx)
+
 	resp, err := p.client.CreateChatCompletion(
 		ctx,
 		openai.ChatCompletionRequest{
@@ -84,15 +96,23 @@ func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent
 	)
 
 	if err != nil {
+		slog.Error("aigc call failed", "request_id", requestID, "model", p.model, "base_url", p.baseURL, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return err
 	}
 
 	// Double check if Choices is empty
 	if len(resp.Choices) == 0 {
+		slog.Warn("aigc empty choices", "request_id", requestID, "model", p.model, "base_url", p.baseURL, "took_ms", time.Since(start).Milliseconds())
 		return fmt.Errorf("no choices returned from AI")
 	}
 
-	return json.Unmarshal([]byte(resp.Choices[0].Message.Content), result)
+	if err := json.Unmarshal([]byte(resp.Choices[0].Message.Content), result); err != nil {
+		slog.Error("aigc json unmarshal failed", "request_id", requestID, "model", p.model, "base_url", p.baseURL, "err", err, "took_ms", time.Since(start).Milliseconds())
+		return err
+	}
+
+	slog.Debug("aigc ok", "request_id", requestID, "model", p.model, "took_ms", time.Since(start).Milliseconds())
+	return nil
 }
 
 // --- 业务方法 ---
