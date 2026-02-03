@@ -211,7 +211,7 @@ WHERE s.project_id = $1::uuid
 	return job, true, true, nil
 }
 
-func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
+func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
 	const qCheck = `
 SELECT 1
 FROM projects p
@@ -332,7 +332,8 @@ ORDER BY s.type ASC, s.created_at DESC, s.name ASC
 		settingIDs = append(settingIDs, out[i].ID)
 	}
 
-	const qImages = `
+	var sbImages strings.Builder
+	sbImages.WriteString(`
 SELECT
   si.id::text,
   si.setting_id::text,
@@ -344,9 +345,14 @@ SELECT
 FROM setting_images si
 JOIN assets a ON a.id = si.asset_id
 WHERE si.setting_id::text = ANY($1::text[])
+`)
+	if selectedImagesOnly {
+		sbImages.WriteString("  AND si.is_selected = true\n")
+	}
+	sbImages.WriteString(`
 ORDER BY si.setting_id ASC, si.created_at DESC
-`
-	imgRows, err := r.pool.Query(ctx, qImages, settingIDs)
+`)
+	imgRows, err := r.pool.Query(ctx, sbImages.String(), settingIDs)
 	if err != nil {
 		return nil, true, err
 	}

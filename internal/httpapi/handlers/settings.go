@@ -14,7 +14,7 @@ import (
 )
 
 type SettingService interface {
-	List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, limit *int32, offset *int32) ([]service.Setting, error)
+	List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
 	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, error)
 	GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
 	ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
@@ -124,17 +124,21 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 	}
 
 	includeImages := false
+	selectedImagesOnly := false
 	switch r.URL.Query().Get("images") {
-	case "", "selected":
+	case "":
 		includeImages = false
 	case "all":
 		includeImages = true
+	case "selected":
+		includeImages = true
+		selectedImagesOnly = true
 	default:
 		response.Err(w, http.StatusBadRequest, "bad_request", "invalid images (must be selected|all)")
 		return
 	}
 
-	items, err := h.svc.List(r.Context(), userID, projectID, settingType, name, includeImages, limit, offset)
+	items, err := h.svc.List(r.Context(), userID, projectID, settingType, name, includeImages, selectedImagesOnly, limit, offset)
 	if err != nil {
 		switch err.Error() {
 		case "project not found":
