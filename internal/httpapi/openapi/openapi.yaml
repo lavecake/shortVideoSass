@@ -1507,6 +1507,43 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeShotVideo"
                   - $ref: "#/components/schemas/EnvelopeError"
 
+  /api/v1/projects/{projectId}/shots/adopted-videos:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Shots]
+      summary: List adopted shot videos
+      description: Lists adopted videos (one per shot) across the project, ordered by episode_no and shot sort_index.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeAdoptedShotVideos"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/polish/character:
     post:
       tags: [Polishing]
@@ -2567,6 +2604,44 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/ShotVideo"
+
+    AdoptedShotVideo:
+      type: object
+      required: [episode_id, episode_no, shot_id, shot_sort_index, video]
+      properties:
+        episode_id:
+          type: string
+        episode_no:
+          type: integer
+          minimum: 1
+        shot_id:
+          type: string
+        shot_sort_index:
+          type: integer
+          minimum: 1
+        shot_no:
+          type: integer
+          nullable: true
+        shot_description:
+          type: string
+          nullable: true
+        video:
+          $ref: "#/components/schemas/ShotVideo"
+
+    EnvelopeAdoptedShotVideos:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdoptedShotVideo"
 
     ShotImage:
       type: object

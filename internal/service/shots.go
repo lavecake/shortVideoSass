@@ -26,6 +26,7 @@ type ShotRepo interface {
 	Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error)
 	InsertRelative(ctx context.Context, requesterUserID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (Shot, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
+	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
@@ -71,6 +72,16 @@ type ShotVideo struct {
 	URL       *string
 	JobID     *string
 	CreatedAt time.Time
+}
+
+type AdoptedShotVideo struct {
+	EpisodeID       string
+	EpisodeNo       int32
+	ShotID          string
+	ShotSortIndex   int32
+	ShotNo          *int32
+	ShotDescription *string
+	Video           ShotVideo
 }
 
 type ShotImage struct {
@@ -362,6 +373,31 @@ func (s *ShotService) ListVideos(ctx context.Context, userID string, projectID s
 	}
 	if !shotOK {
 		return nil, errors.New("shot not found")
+	}
+	return items, nil
+}
+
+func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+	if offset != nil && *offset < 0 {
+		return nil, errors.New("offset must be >= 0")
+	}
+
+	items, projectOK, err := s.repo.ListAdoptedVideosByProject(ctx, userID, projectID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
 	}
 	return items, nil
 }

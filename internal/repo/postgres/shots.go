@@ -762,6 +762,99 @@ ORDER BY sv.created_at DESC, sv.id ASC
 	return out, true, true, nil
 }
 
+func (r *ShotRepo) ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  e.id::text,
+  e.episode_no,
+  s.id::text,
+  s.sort_index,
+  s.shot_no,
+  s.description,
+  sv.id::text,
+  sv.asset_id::text,
+  a.url,
+  sv.job_id::text,
+  sv.created_at
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+JOIN shot_videos sv ON sv.id = s.adopted_video_id
+JOIN assets a ON a.id = sv.asset_id
+WHERE e.project_id = $1::uuid
+ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
+`)
+
+	args := []any{projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.AdoptedShotVideo, 0)
+	for rows.Next() {
+		var item service.AdoptedShotVideo
+		var v service.ShotVideo
+		var createdAt time.Time
+		if err := rows.Scan(
+			&item.EpisodeID,
+			&item.EpisodeNo,
+			&item.ShotID,
+			&item.ShotSortIndex,
+			&item.ShotNo,
+			&item.ShotDescription,
+			&v.ID,
+			&v.AssetID,
+			&v.URL,
+			&v.JobID,
+			&createdAt,
+		); err != nil {
+			return nil, true, err
+		}
+		v.CreatedAt = createdAt
+		item.Video = v
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, err
+	}
+
+	return out, true, nil
+}
+
 func (r *ShotRepo) ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1

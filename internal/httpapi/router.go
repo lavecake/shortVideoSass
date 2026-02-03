@@ -103,6 +103,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetVideoJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListVideos)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/adopted-video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.AdoptVideo)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/adopted-videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListAdoptedVideosByProject)))
 
 	// - Text Polishing (protected)
 	mux.Handle("POST "+apiV1Prefix+"/polish/character", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishCharacter)))

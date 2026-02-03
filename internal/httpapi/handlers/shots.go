@@ -20,6 +20,7 @@ type ShotService interface {
 	Delete(ctx context.Context, userID string, projectID string, shotID string) error
 	InsertRelative(ctx context.Context, userID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, error)
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
+	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
 	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
 	CreateVideoJob(ctx context.Context, userID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (service.ShotVideoJob, error)
@@ -439,6 +440,78 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 			URL:       v.URL,
 			JobID:     v.JobID,
 			CreatedAt: v.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	response.OK(w, out)
+}
+
+type AdoptedShotVideoDTO struct {
+	EpisodeID       string       `json:"episode_id"`
+	EpisodeNo       int32        `json:"episode_no"`
+	ShotID          string       `json:"shot_id"`
+	ShotSortIndex   int32        `json:"shot_sort_index"`
+	ShotNo          *int32       `json:"shot_no,omitempty"`
+	ShotDescription *string      `json:"shot_description,omitempty"`
+	Video           ShotVideoDTO `json:"video"`
+}
+
+func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	items, err := h.svc.ListAdoptedVideosByProject(r.Context(), userID, projectID, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := make([]AdoptedShotVideoDTO, 0, len(items))
+	for _, it := range items {
+		out = append(out, AdoptedShotVideoDTO{
+			EpisodeID:       it.EpisodeID,
+			EpisodeNo:       it.EpisodeNo,
+			ShotID:          it.ShotID,
+			ShotSortIndex:   it.ShotSortIndex,
+			ShotNo:          it.ShotNo,
+			ShotDescription: it.ShotDescription,
+			Video: ShotVideoDTO{
+				ID:        it.Video.ID,
+				AssetID:   it.Video.AssetID,
+				URL:       it.Video.URL,
+				JobID:     it.Video.JobID,
+				CreatedAt: it.Video.CreatedAt.Format(time.RFC3339),
+			},
 		})
 	}
 	response.OK(w, out)
