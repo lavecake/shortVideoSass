@@ -489,6 +489,7 @@ func adoptVideo(ctx context.Context, tx pgx.Tx, shotID, videoID string) error {
 	const q = `
 UPDATE shots
 SET adopted_video_id = $1::uuid,
+    status = 'done'::shot_status,
     updated_at = now()
 WHERE id = $2::uuid
 `

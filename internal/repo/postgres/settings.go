@@ -428,6 +428,94 @@ WHERE s.project_id = $1::uuid
 	return job, true, true, nil
 }
 
+func (r *SettingRepo) ListImagesByGenerationJobID(ctx context.Context, requesterUserID string, projectID string, jobID string) ([]service.SettingImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qJobOK = `
+SELECT 1
+FROM setting_generation_jobs j
+JOIN settings s ON s.id = j.setting_id
+WHERE s.project_id = $1::uuid
+  AND j.id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qJobOK, projectID, jobID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []service.SettingImage{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, false, errors.New("invalid job_id")
+		}
+		return nil, true, false, err
+	}
+
+	const q = `
+SELECT
+  si.id::text,
+  si.asset_id::text,
+  a.url,
+  si.source::text,
+  si.is_selected,
+  si.created_at
+FROM setting_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.job_id = $1::uuid
+ORDER BY si.created_at ASC, si.id ASC
+`
+	rows, err := r.pool.Query(ctx, q, jobID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, true, errors.New("invalid job_id")
+		}
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.SettingImage, 0)
+	for rows.Next() {
+		var img service.SettingImage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&img.ID,
+			&img.AssetID,
+			&img.URL,
+			&img.Source,
+			&img.IsSelected,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		img.CreatedAt = createdAt
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
 func (r *SettingRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, bool, error) {
 	const qCheck = `
 SELECT 1

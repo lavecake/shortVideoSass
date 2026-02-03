@@ -18,6 +18,8 @@ type shotServiceStub struct {
 	getDetailFn         func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	updateDescriptionFn func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
 	updateCoverFn       func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
+	getImageJobFn       func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
+	listImagesByJobFn   func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
@@ -83,6 +85,12 @@ func (s *shotServiceStub) ListAdoptedVideosByProject(ctx context.Context, userID
 func (s *shotServiceStub) ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error) {
 	panic("not implemented")
 }
+func (s *shotServiceStub) ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error) {
+	if s.listImagesByJobFn == nil {
+		return nil, nil
+	}
+	return s.listImagesByJobFn(ctx, userID, projectID, shotID, jobID)
+}
 func (s *shotServiceStub) CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error) {
 	panic("not implemented")
 }
@@ -90,7 +98,10 @@ func (s *shotServiceStub) CreateVideoJob(ctx context.Context, userID string, pro
 	panic("not implemented")
 }
 func (s *shotServiceStub) GetImageJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error) {
-	panic("not implemented")
+	if s.getImageJobFn == nil {
+		return service.ShotImageJob{}, nil
+	}
+	return s.getImageJobFn(ctx, userID, projectID, shotID, jobID)
 }
 func (s *shotServiceStub) GetVideoJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error) {
 	panic("not implemented")
@@ -151,6 +162,7 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	url := "https://example.com/v.mp4"
 	jobID := "j1"
+	st := time.Unix(1700000100, 0).UTC()
 	svc := &shotServiceStub{
 		listAdoptedFn: func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
 			return []service.AdoptedShotVideo{
@@ -161,6 +173,36 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 					ShotSortIndex:   3,
 					ShotNo:          ptrI32(99),
 					ShotDescription: ptrString("desc"),
+					Scenes: []service.Setting{
+						{
+							ID:        "sc1",
+							Type:      service.SettingTypeScene,
+							Name:      "Park",
+							Origin:    "manual",
+							CreatedAt: st,
+							UpdatedAt: st,
+						},
+					},
+					Characters: []service.Setting{
+						{
+							ID:        "c1",
+							Type:      service.SettingTypeCharacter,
+							Name:      "Alice",
+							Origin:    "manual",
+							CreatedAt: st,
+							UpdatedAt: st,
+						},
+					},
+					Items: []service.Setting{
+						{
+							ID:        "i1",
+							Type:      service.SettingTypeItem,
+							Name:      "Sword",
+							Origin:    "manual",
+							CreatedAt: st,
+							UpdatedAt: st,
+						},
+					},
 					Video: service.ShotVideo{
 						ID:        "v1",
 						AssetID:   "a1",
@@ -195,6 +237,12 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	if got.EpisodeID != "e1" || got.EpisodeNo != 2 || got.ShotID != "s1" || got.ShotSortIndex != 3 {
 		t.Fatalf("unexpected ids/no/sort: %#v", got)
 	}
+	if got.ShotNo == nil || *got.ShotNo != 99 {
+		t.Fatalf("shot_no=%v, want %d", got.ShotNo, 99)
+	}
+	if got.ShotDescription == nil || *got.ShotDescription != "desc" {
+		t.Fatalf("shot_description=%v, want %q", got.ShotDescription, "desc")
+	}
 	if got.Video.ID != "v1" || got.Video.AssetID != "a1" || got.Video.JobID == nil || *got.Video.JobID != "j1" {
 		t.Fatalf("unexpected video: %#v", got.Video)
 	}
@@ -203,6 +251,15 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	}
 	if got.Video.CreatedAt != ts.Format(time.RFC3339) {
 		t.Fatalf("created_at=%q, want %q", got.Video.CreatedAt, ts.Format(time.RFC3339))
+	}
+	if len(got.Scenes) != 1 || got.Scenes[0].ID != "sc1" || got.Scenes[0].Type != service.SettingTypeScene || got.Scenes[0].Name != "Park" {
+		t.Fatalf("unexpected scenes: %#v", got.Scenes)
+	}
+	if len(got.Characters) != 1 || got.Characters[0].ID != "c1" || got.Characters[0].Type != service.SettingTypeCharacter || got.Characters[0].Name != "Alice" {
+		t.Fatalf("unexpected characters: %#v", got.Characters)
+	}
+	if len(got.Items) != 1 || got.Items[0].ID != "i1" || got.Items[0].Type != service.SettingTypeItem || got.Items[0].Name != "Sword" {
+		t.Fatalf("unexpected items: %#v", got.Items)
 	}
 }
 

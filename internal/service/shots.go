@@ -37,6 +37,7 @@ type ShotRepo interface {
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
+	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
@@ -91,6 +92,9 @@ type AdoptedShotVideo struct {
 	ShotSortIndex   int32
 	ShotNo          *int32
 	ShotDescription *string
+	Scenes          []Setting
+	Characters      []Setting
+	Items           []Setting
 	Video           ShotVideo
 }
 
@@ -785,6 +789,33 @@ func (s *ShotService) ListImages(ctx context.Context, userID string, projectID s
 	}
 
 	items, projectOK, shotOK, err := s.repo.ListImages(ctx, userID, projectID, shotID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
+	}
+	if !shotOK {
+		return nil, errors.New("shot not found")
+	}
+	return items, nil
+}
+
+func (s *ShotService) ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]ShotImage, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return nil, errors.New("shot_id is required")
+	}
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return nil, errors.New("job_id is required")
+	}
+
+	items, projectOK, shotOK, err := s.repo.ListImagesByJobID(ctx, userID, projectID, shotID, jobID)
 	if err != nil {
 		return nil, err
 	}

@@ -15,6 +15,8 @@ import (
 
 type settingServiceStub struct {
 	listFn         func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	getJobFn       func(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
+	listJobImgsFn  func(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
 	selectImagesFn func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
 	deleteImageFn  func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
 }
@@ -35,7 +37,17 @@ func (s *settingServiceStub) CreateGenerationJob(ctx context.Context, userID str
 }
 
 func (s *settingServiceStub) GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error) {
-	panic("not implemented")
+	if s.getJobFn == nil {
+		return service.SettingGenerationJob{}, nil
+	}
+	return s.getJobFn(ctx, userID, projectID, jobID)
+}
+
+func (s *settingServiceStub) ListImagesByGenerationJob(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error) {
+	if s.listJobImgsFn == nil {
+		return nil, nil
+	}
+	return s.listJobImgsFn(ctx, userID, projectID, jobID)
 }
 
 func (s *settingServiceStub) ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error) {

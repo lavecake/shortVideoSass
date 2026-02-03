@@ -31,6 +31,7 @@ type ShotService interface {
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
+	ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
 	CreateVideoJob(ctx context.Context, userID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (service.ShotVideoJob, error)
 	GetImageJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
@@ -997,6 +998,9 @@ type AdoptedShotVideoDTO struct {
 	ShotSortIndex   int32        `json:"shot_sort_index"`
 	ShotNo          *int32       `json:"shot_no,omitempty"`
 	ShotDescription *string      `json:"shot_description,omitempty"`
+	Scenes          []SettingWithModelDTO `json:"scenes"`
+	Characters      []SettingWithModelDTO `json:"characters"`
+	Items           []SettingWithModelDTO `json:"items"`
 	Video           ShotVideoDTO `json:"video"`
 }
 
@@ -1043,6 +1047,19 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 
 	out := make([]AdoptedShotVideoDTO, 0, len(items))
 	for _, it := range items {
+		scenes := make([]SettingWithModelDTO, 0, len(it.Scenes))
+		for _, sc := range it.Scenes {
+			scenes = append(scenes, toSettingWithModelDTO(sc))
+		}
+		characters := make([]SettingWithModelDTO, 0, len(it.Characters))
+		for _, ch := range it.Characters {
+			characters = append(characters, toSettingWithModelDTO(ch))
+		}
+		shotItems := make([]SettingWithModelDTO, 0, len(it.Items))
+		for _, si := range it.Items {
+			shotItems = append(shotItems, toSettingWithModelDTO(si))
+		}
+
 		out = append(out, AdoptedShotVideoDTO{
 			EpisodeID:       it.EpisodeID,
 			EpisodeNo:       it.EpisodeNo,
@@ -1050,6 +1067,9 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 			ShotSortIndex:   it.ShotSortIndex,
 			ShotNo:          it.ShotNo,
 			ShotDescription: it.ShotDescription,
+			Scenes:          scenes,
+			Characters:      characters,
+			Items:           shotItems,
 			Video: ShotVideoDTO{
 				ID:        it.Video.ID,
 				AssetID:   it.Video.AssetID,
@@ -1081,7 +1101,7 @@ type ShotImageJobDTO struct {
 	OutputCount    int32   `json:"output_count"`
 	CreatedAt      string  `json:"created_at"`
 	SelfURL        string  `json:"self_url"`
-	ImagesURL      string  `json:"images_url"`
+	ImagesURL      []string `json:"images_url"`
 }
 
 func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
@@ -1143,6 +1163,8 @@ func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
 		PromptPolished: job.PromptPolished,
 		OutputCount:    job.OutputCount,
 		CreatedAt:      job.CreatedAt.Format(time.RFC3339),
+		SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
+		ImagesURL:      []string{},
 	}
 	response.Created(w, out)
 }
@@ -1186,8 +1208,8 @@ func (h *ShotHandler) GetImageJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]ShotImageJobDTO, 0, len(jobIDs))
-	for _, jobID := range jobIDs {
-		job, err := h.svc.GetImageJob(r.Context(), userID, projectID, shotID, jobID)
+		for _, jobID := range jobIDs {
+			job, err := h.svc.GetImageJob(r.Context(), userID, projectID, shotID, jobID)
 		if err != nil {
 			switch err.Error() {
 			case "project not found", "shot not found", "shot image job not found":
@@ -1200,20 +1222,43 @@ func (h *ShotHandler) GetImageJob(w http.ResponseWriter, r *http.Request) {
 				response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
 				return
 			}
-		}
+			}
 
-		out = append(out, ShotImageJobDTO{
-			ID:             job.ID,
-			Status:         job.Status,
-			ModelID:        job.ModelID,
-			PromptOriginal: job.PromptOriginal,
-			PromptPolished: job.PromptPolished,
-			OutputCount:    job.OutputCount,
-			CreatedAt:      job.CreatedAt.Format(time.RFC3339),
-			SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
-			ImagesURL:      fmt.Sprintf("/api/v1/projects/%s/shots/%s/images", projectID, shotID),
-		})
-	}
+			imgs, err := h.svc.ListImagesByJob(r.Context(), userID, projectID, shotID, job.ID)
+			if err != nil {
+				switch err.Error() {
+				case "project not found", "shot not found":
+					response.Err(w, http.StatusNotFound, "not_found", err.Error())
+					return
+				case "project_id is required", "shot_id is required", "job_id is required", "invalid project_id", "invalid shot_id", "invalid job_id":
+					response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+					return
+				default:
+					response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+					return
+				}
+			}
+
+			imageURLs := make([]string, 0, len(imgs))
+			for _, img := range imgs {
+				if img.URL == nil {
+					continue
+				}
+				imageURLs = append(imageURLs, *img.URL)
+			}
+
+			out = append(out, ShotImageJobDTO{
+				ID:             job.ID,
+				Status:         job.Status,
+				ModelID:        job.ModelID,
+				PromptOriginal: job.PromptOriginal,
+				PromptPolished: job.PromptPolished,
+				OutputCount:    job.OutputCount,
+				CreatedAt:      job.CreatedAt.Format(time.RFC3339),
+				SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
+				ImagesURL:      imageURLs,
+			})
+		}
 
 	response.OK(w, out)
 }

@@ -84,6 +84,67 @@ func scanSettingWithSelectedImageAndModel(row settingWithModelRow) (service.Sett
 	return out, nil
 }
 
+func scanShotSettingWithSelectedImageAndModel(row settingWithModelRow) (shotID string, out service.Setting, err error) {
+	var modelID *string
+	var modelType *string
+	var modelProvider *string
+	var modelCode *string
+	var modelDisplayName *string
+	var modelIsActive *bool
+	var modelCreatedAt *time.Time
+
+	if err := row.Scan(
+		&shotID,
+		&out.ID,
+		&out.Type,
+		&out.Name,
+		&out.Description,
+		&out.Origin,
+		&out.GenerationPrompt,
+		&out.PreferredModelID,
+		&out.CreatedAt,
+		&out.UpdatedAt,
+		&out.SelectedImageID,
+		&out.SelectedImageAssetID,
+		&out.SelectedImageURL,
+		&modelID,
+		&modelType,
+		&modelProvider,
+		&modelCode,
+		&modelDisplayName,
+		&modelIsActive,
+		&modelCreatedAt,
+	); err != nil {
+		return "", service.Setting{}, err
+	}
+
+	if modelID != nil {
+		var m service.Model
+		m.ID = *modelID
+		if modelType != nil {
+			m.Type = *modelType
+		}
+		if modelProvider != nil {
+			m.Provider = *modelProvider
+		}
+		if modelCode != nil {
+			m.Code = *modelCode
+		}
+		if modelDisplayName != nil {
+			m.DisplayName = *modelDisplayName
+		}
+		if modelIsActive != nil {
+			m.IsActive = *modelIsActive
+		}
+		if modelCreatedAt != nil {
+			m.CreatedAt = *modelCreatedAt
+		}
+		out.PreferredModel = &m
+	}
+
+	return shotID, out, nil
+}
+
 func (r *ShotRepo) ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -1730,7 +1791,245 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 		return nil, true, err
 	}
 
+	if len(out) == 0 {
+		return out, true, nil
+	}
+
+	shotIDs := make([]string, 0, len(out))
+	for _, it := range out {
+		shotIDs = append(shotIDs, it.ShotID)
+	}
+
+	scenesByShotID, err := r.listScenesByShotIDs(ctx, projectID, shotIDs)
+	if err != nil {
+		return nil, true, err
+	}
+	charactersByShotID, err := r.listCharactersByShotIDs(ctx, projectID, shotIDs)
+	if err != nil {
+		return nil, true, err
+	}
+	itemsByShotID, err := r.listItemsByShotIDs(ctx, projectID, shotIDs)
+	if err != nil {
+		return nil, true, err
+	}
+
+	for i := range out {
+		out[i].Scenes = scenesByShotID[out[i].ShotID]
+		out[i].Characters = charactersByShotID[out[i].ShotID]
+		out[i].Items = itemsByShotID[out[i].ShotID]
+	}
+
 	return out, true, nil
+}
+
+func (r *ShotRepo) listScenesByShotIDs(ctx context.Context, projectID string, shotIDs []string) (map[string][]service.Setting, error) {
+	if len(shotIDs) == 0 {
+		return map[string][]service.Setting{}, nil
+	}
+
+	const q = `
+WITH input AS (
+  SELECT (x)::uuid AS shot_id
+  FROM unnest($1::text[]) AS x
+)
+SELECT
+  ss.shot_id::text,
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM input i
+JOIN shot_scenes ss ON ss.shot_id = i.shot_id
+JOIN settings s ON s.id = ss.setting_id
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'scene'::setting_type
+ORDER BY ss.created_at ASC, s.name ASC
+`
+
+	rows, err := r.pool.Query(ctx, q, shotIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]service.Setting)
+	for rows.Next() {
+		shotID, setting, err := scanShotSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[shotID] = append(out[shotID], setting)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *ShotRepo) listCharactersByShotIDs(ctx context.Context, projectID string, shotIDs []string) (map[string][]service.Setting, error) {
+	if len(shotIDs) == 0 {
+		return map[string][]service.Setting{}, nil
+	}
+
+	const q = `
+WITH input AS (
+  SELECT (x)::uuid AS shot_id
+  FROM unnest($1::text[]) AS x
+)
+SELECT
+  sc.shot_id::text,
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM input i
+JOIN shot_characters sc ON sc.shot_id = i.shot_id
+JOIN settings s ON s.id = sc.setting_id
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'character'::setting_type
+ORDER BY sc.created_at ASC, s.name ASC
+`
+
+	rows, err := r.pool.Query(ctx, q, shotIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]service.Setting)
+	for rows.Next() {
+		shotID, setting, err := scanShotSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[shotID] = append(out[shotID], setting)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *ShotRepo) listItemsByShotIDs(ctx context.Context, projectID string, shotIDs []string) (map[string][]service.Setting, error) {
+	if len(shotIDs) == 0 {
+		return map[string][]service.Setting{}, nil
+	}
+
+	const q = `
+WITH input AS (
+  SELECT (x)::uuid AS shot_id
+  FROM unnest($1::text[]) AS x
+)
+SELECT
+  si.shot_id::text,
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM input i
+JOIN shot_items si ON si.shot_id = i.shot_id
+JOIN settings s ON s.id = si.setting_id
+LEFT JOIN LATERAL (
+  SELECT ssi.id, ssi.asset_id
+  FROM setting_images ssi
+  WHERE ssi.setting_id = s.id
+    AND ssi.is_selected = true
+  ORDER BY ssi.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'item'::setting_type
+ORDER BY si.created_at ASC, s.name ASC
+`
+
+	rows, err := r.pool.Query(ctx, q, shotIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]service.Setting)
+	for rows.Next() {
+		shotID, setting, err := scanShotSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[shotID] = append(out[shotID], setting)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *ShotRepo) ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, bool, bool, error) {
@@ -1798,6 +2097,99 @@ ORDER BY si.created_at DESC, si.id ASC
 
 	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ShotImage, 0)
+	for rows.Next() {
+		var img service.ShotImage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&img.ID,
+			&img.AssetID,
+			&img.URL,
+			&img.Source,
+			&img.JobID,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		img.CreatedAt = createdAt
+		out = append(out, img)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]service.ShotImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, false, false, errors.New("invalid project_id")
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, false, errors.New("invalid shot_id")
+		}
+		return nil, true, false, err
+	}
+
+	const q = `
+SELECT
+  si.id::text,
+  si.asset_id::text,
+  a.url,
+  si.source::text,
+  si.job_id::text,
+  si.created_at
+FROM shot_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.shot_id = $1::uuid
+  AND si.job_id = $2::uuid
+ORDER BY si.created_at ASC, si.id ASC
+`
+	rows, err := r.pool.Query(ctx, q, shotID, jobID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, true, errors.New("invalid job_id")
+		}
 		return nil, true, true, err
 	}
 	defer rows.Close()
@@ -2176,6 +2568,7 @@ WHERE sv.id = $1::uuid
 	const qUpdate = `
 UPDATE shots
 SET adopted_video_id = $1::uuid,
+    status = 'done'::shot_status,
     cover = CASE
       WHEN $3::text IS NULL THEN cover
       ELSE nullif($3::text, '')

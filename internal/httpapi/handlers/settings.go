@@ -18,6 +18,7 @@ type SettingService interface {
 	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, error)
 	CreateGenerationJob(ctx context.Context, userID string, projectID string, settingID string, modelID string, prompt string, outputCount *int32, params json.RawMessage) (service.SettingGenerationJob, error)
 	GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
+	ListImagesByGenerationJob(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
 	ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
 	AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error)
 	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, error)
@@ -68,7 +69,7 @@ type SettingGenerationJobDTO struct {
 	OutputCount int32   `json:"output_count"`
 	CreatedAt   string  `json:"created_at"`
 	SelfURL     string  `json:"self_url"`
-	ImagesURL   string  `json:"images_url"`
+	ImagesURL   []string `json:"images_url"`
 }
 
 func (h *SettingHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -333,19 +334,19 @@ func (h *SettingHandler) CreateGenerationJob(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	out := SettingGenerationJobDTO{
-		ID:          job.ID,
-		SettingID:   job.SettingID,
-		Status:      job.Status,
-		ModelID:     job.ModelID,
-		Prompt:      job.Prompt,
-		OutputCount: job.OutputCount,
-		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-		SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
-		ImagesURL:   fmt.Sprintf("/api/v1/projects/%s/settings/%s/images", projectID, job.SettingID),
+		out := SettingGenerationJobDTO{
+			ID:          job.ID,
+			SettingID:   job.SettingID,
+			Status:      job.Status,
+			ModelID:     job.ModelID,
+			Prompt:      job.Prompt,
+			OutputCount: job.OutputCount,
+			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
+			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+			ImagesURL:   []string{},
+		}
+		response.Created(w, out)
 	}
-	response.Created(w, out)
-}
 
 func (h *SettingHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
@@ -438,34 +439,57 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 	}
 
 	out := make([]SettingGenerationJobDTO, 0, len(jobIDs))
-	for _, jobID := range jobIDs {
-		job, err := h.svc.GetGenerationJob(r.Context(), userID, projectID, jobID)
-		if err != nil {
-			switch err.Error() {
-			case "project not found", "setting generation job not found":
-				response.Err(w, http.StatusNotFound, "not_found", err.Error())
-				return
-			case "project_id is required", "job_id is required", "invalid job_id":
-				response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
-				return
-			default:
-				response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
-				return
+		for _, jobID := range jobIDs {
+			job, err := h.svc.GetGenerationJob(r.Context(), userID, projectID, jobID)
+			if err != nil {
+				switch err.Error() {
+				case "project not found", "setting generation job not found":
+					response.Err(w, http.StatusNotFound, "not_found", err.Error())
+					return
+				case "project_id is required", "job_id is required", "invalid job_id":
+					response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+					return
+				default:
+					response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+					return
+				}
 			}
-		}
 
-		out = append(out, SettingGenerationJobDTO{
-			ID:          job.ID,
-			SettingID:   job.SettingID,
-			Status:      job.Status,
-			ModelID:     job.ModelID,
-			Prompt:      job.Prompt,
-			OutputCount: job.OutputCount,
-			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
-			ImagesURL:   fmt.Sprintf("/api/v1/projects/%s/settings/%s/images", projectID, job.SettingID),
-		})
-	}
+			imgs, err := h.svc.ListImagesByGenerationJob(r.Context(), userID, projectID, job.ID)
+			if err != nil {
+				switch err.Error() {
+				case "project not found", "setting generation job not found":
+					response.Err(w, http.StatusNotFound, "not_found", err.Error())
+					return
+				case "project_id is required", "job_id is required", "invalid job_id":
+					response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+					return
+				default:
+					response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+					return
+				}
+			}
+
+			imageURLs := make([]string, 0, len(imgs))
+			for _, img := range imgs {
+				if img.URL == nil {
+					continue
+				}
+				imageURLs = append(imageURLs, *img.URL)
+			}
+
+			out = append(out, SettingGenerationJobDTO{
+				ID:          job.ID,
+				SettingID:   job.SettingID,
+				Status:      job.Status,
+				ModelID:     job.ModelID,
+				Prompt:      job.Prompt,
+				OutputCount: job.OutputCount,
+				CreatedAt:   job.CreatedAt.Format(time.RFC3339),
+				SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+				ImagesURL:   imageURLs,
+			})
+		}
 
 	response.OK(w, out)
 }
