@@ -25,6 +25,7 @@ type ShotRepo interface {
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
 	UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (Shot, bool, bool, error)
+	UpdateCover(ctx context.Context, requesterUserID string, projectID string, shotID string, cover *string) (Shot, bool, bool, error)
 	ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListItems(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
@@ -243,6 +244,49 @@ func (s *ShotService) UpdateDescription(ctx context.Context, userID string, proj
 			out.Description = nil
 		} else {
 			out.Description = &d
+		}
+	}
+	return out, nil
+}
+
+func (s *ShotService) UpdateCover(ctx context.Context, userID string, projectID string, shotID string, cover *string) (Shot, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Shot{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return Shot{}, errors.New("shot_id is required")
+	}
+
+	if cover != nil {
+		c := strings.TrimSpace(*cover)
+		cover = &c
+	}
+
+	normalizedCover, err := normalizeOptionalHTTPSURLForField(cover, "cover")
+	if err != nil {
+		return Shot{}, err
+	}
+	cover = normalizedCover
+
+	out, projectOK, shotOK, err := s.repo.UpdateCover(ctx, userID, projectID, shotID, cover)
+	if err != nil {
+		return Shot{}, err
+	}
+	if !projectOK {
+		return Shot{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return Shot{}, errors.New("shot not found")
+	}
+
+	if out.Cover != nil {
+		c := strings.TrimSpace(*out.Cover)
+		if c == "" {
+			out.Cover = nil
+		} else {
+			out.Cover = &c
 		}
 	}
 	return out, nil

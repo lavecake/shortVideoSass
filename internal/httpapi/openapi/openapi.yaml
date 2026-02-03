@@ -1354,6 +1354,36 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/projects/{projectId}/shots/{shotId}/cover:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    put:
+      tags: [Shots]
+      summary: Set shot cover image
+      description: |
+        Sets (or clears) the cover image URL stored on `shots.cover`.
+        Use an `https://...` URL to set; use empty string or null to clear.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutShotCoverRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShot"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/shots/{shotId}/scenes:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -3004,6 +3034,22 @@ components:
           type: string
           nullable: true
           description: Shot description; use empty string to clear.
+
+    PutShotCoverRequest:
+      type: object
+      properties:
+        cover:
+          type: string
+          nullable: true
+          description: Cover image URL to store on the shot (shots.cover). Empty string or null clears.
+        url:
+          type: string
+          nullable: true
+          description: Alias of cover.
+        image_url:
+          type: string
+          nullable: true
+          description: Alias of cover.
 
     ReorderShotsRequest:
       type: object

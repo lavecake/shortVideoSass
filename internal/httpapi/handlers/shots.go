@@ -20,6 +20,7 @@ type ShotService interface {
 	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
 	GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	UpdateDescription(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
+	UpdateCover(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
 	ListScenes(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
 	ListCharacters(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
 	ListItems(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
@@ -420,6 +421,124 @@ func (h *ShotHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
 		case "project_id is required", "shot_id is required", "invalid project_id", "invalid shot_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotDTO{
+		ID:          item.ID,
+		SortIndex:   item.SortIndex,
+		ShotNo:      item.ShotNo,
+		Description: item.Description,
+		Cover:       item.Cover,
+		Status:      item.Status,
+		CreatedAt:   item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:   item.UpdatedAt.Format(time.RFC3339),
+	}
+	response.OK(w, out)
+}
+
+type PutShotCoverRequest struct {
+	Cover    *string `json:"cover,omitempty"`
+	URL      *string `json:"url,omitempty"`
+	ImageURL *string `json:"image_url,omitempty"`
+
+	coverSet    bool
+	urlSet      bool
+	imageURLSet bool
+}
+
+func (r *PutShotCoverRequest) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	if v, ok := raw["cover"]; ok {
+		r.coverSet = true
+		if string(v) == "null" {
+			r.Cover = nil
+		} else {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+			r.Cover = &s
+		}
+	}
+	if v, ok := raw["url"]; ok {
+		r.urlSet = true
+		if string(v) == "null" {
+			r.URL = nil
+		} else {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+			r.URL = &s
+		}
+	}
+	if v, ok := raw["image_url"]; ok {
+		r.imageURLSet = true
+		if string(v) == "null" {
+			r.ImageURL = nil
+		} else {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+			r.ImageURL = &s
+		}
+	}
+	return nil
+}
+
+func (h *ShotHandler) PutCover(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req PutShotCoverRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if !req.coverSet && !req.urlSet && !req.imageURLSet {
+		response.Err(w, http.StatusBadRequest, "bad_request", "cover is required")
+		return
+	}
+
+	cover := req.Cover
+	if cover == nil && req.urlSet {
+		cover = req.URL
+	}
+	if cover == nil && req.imageURLSet {
+		cover = req.ImageURL
+	}
+
+	item, err := h.svc.UpdateCover(r.Context(), userID, projectID, shotID, cover)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "cover must be a valid URL", "cover must use https", "cover must include host", "cover is too long", "invalid project_id", "invalid shot_id":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		default:
