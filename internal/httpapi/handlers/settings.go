@@ -402,10 +402,7 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 }
 
 type SelectSettingImagesRequest struct {
-	SettingImageID  string   `json:"setting_image_id,omitempty"`
-	SettingImageIDs []string `json:"setting_image_ids,omitempty"`
-	ImageID         string   `json:"image_id,omitempty"`
-	ImageIDs        []string `json:"image_ids,omitempty"`
+	SettingImageIDs []string `json:"setting_image_ids"`
 }
 
 type AttachSettingImageRequest struct {
@@ -576,34 +573,18 @@ func (h *SettingHandler) PutSelectedImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	settingImageIDs := make([]string, 0, len(req.SettingImageIDs)+len(req.ImageIDs)+1)
-	for _, id := range req.SettingImageIDs {
-		settingImageIDs = append(settingImageIDs, id)
-	}
-	for _, id := range req.ImageIDs {
-		settingImageIDs = append(settingImageIDs, id)
-	}
-
-	if len(settingImageIDs) == 0 {
-		if req.SettingImageID != "" {
-			settingImageIDs = append(settingImageIDs, req.SettingImageID)
-		} else if req.ImageID != "" {
-			settingImageIDs = append(settingImageIDs, req.ImageID)
-		}
-	}
-
-	if len(settingImageIDs) == 0 {
-		response.Err(w, http.StatusBadRequest, "bad_request", "setting_image_id(s) is required")
+	if len(req.SettingImageIDs) == 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_image_ids are required")
 		return
 	}
 
-	imgs, err := h.svc.SelectImages(r.Context(), userID, projectID, settingID, settingImageIDs)
+	imgs, err := h.svc.SelectImages(r.Context(), userID, projectID, settingID, req.SettingImageIDs)
 	if err != nil {
 		switch err.Error() {
 		case "project not found", "setting not found", "setting image not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
-		case "project_id is required", "setting_id is required", "setting_image_id is required", "setting_image_ids are required", "invalid setting_image_ids", "duplicate setting_image_id":
+		case "project_id is required", "setting_id is required", "setting_image_ids are required", "invalid setting_image_ids", "duplicate setting_image_id":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		default:

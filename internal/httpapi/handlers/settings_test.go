@@ -127,21 +127,19 @@ func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
 		name string
 		body any
 		want []string
+		ok   bool
 	}{
-		{
-			name: "legacy_single_setting_image_id",
-			body: map[string]any{"setting_image_id": "img1"},
-			want: []string{"img1"},
-		},
 		{
 			name: "multiple_setting_image_ids",
 			body: map[string]any{"setting_image_ids": []string{"img1", "img2"}},
 			want: []string{"img1", "img2"},
+			ok:   true,
 		},
 		{
-			name: "multiple_image_ids_alias",
-			body: map[string]any{"image_ids": []string{"img1", "img2"}},
-			want: []string{"img1", "img2"},
+			name: "reject_missing_array_field",
+			body: map[string]any{"setting_image_id": "img1"},
+			want: nil,
+			ok:   false,
 		},
 	}
 
@@ -151,6 +149,9 @@ func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
 			svc := &settingServiceStub{
 				selectImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error) {
 					called = true
+					if !tt.ok {
+						t.Fatalf("SelectImages should not be called for invalid request")
+					}
 					if userID != "u1" || projectID != "p1" || settingID != "s1" {
 						t.Fatalf("unexpected ids userID=%q projectID=%q settingID=%q", userID, projectID, settingID)
 					}
@@ -179,22 +180,35 @@ func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
 			rr := httptest.NewRecorder()
 			h.PutSelectedImage(rr, req)
 
-			if !called {
-				t.Fatalf("service SelectImages not called")
-			}
 			if rr.Code != http.StatusOK {
 				t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 			}
 
-			var env response.Envelope[[]SettingImageDTO]
-			if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
-			if env.Code != response.CodeSuccess {
-				t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
-			}
-			if len(env.Data) != len(tt.want) {
-				t.Fatalf("data len=%d, want %d", len(env.Data), len(tt.want))
+			if tt.ok {
+				if !called {
+					t.Fatalf("service SelectImages not called")
+				}
+				var env response.Envelope[[]SettingImageDTO]
+				if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+					t.Fatalf("decode response: %v", err)
+				}
+				if env.Code != response.CodeSuccess {
+					t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+				}
+				if len(env.Data) != len(tt.want) {
+					t.Fatalf("data len=%d, want %d", len(env.Data), len(tt.want))
+				}
+			} else {
+				if called {
+					t.Fatalf("service SelectImages should not be called")
+				}
+				var env response.Envelope[any]
+				if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+					t.Fatalf("decode response: %v", err)
+				}
+				if env.Code != response.CodeBusinessError {
+					t.Fatalf("code=%d, want %d (business error)", env.Code, response.CodeBusinessError)
+				}
 			}
 		})
 	}

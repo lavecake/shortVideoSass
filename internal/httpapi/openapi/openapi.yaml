@@ -2988,31 +2988,15 @@ components:
           items:
             $ref: "#/components/schemas/SettingImage"
     SelectSettingImagesRequest:
-      description: Select one or more images for a setting. When using the array form, the selected set is replaced with the provided IDs.
-      oneOf:
-        - type: object
-          required: [setting_image_id]
-          properties:
-            setting_image_id:
-              type: string
-              description: Setting image UUID.
-            image_id:
-              type: string
-              description: Alias of setting_image_id.
-        - type: object
-          required: [setting_image_ids]
-          properties:
-            setting_image_ids:
-              type: array
-              minItems: 1
-              items:
-                type: string
-              description: Setting image UUIDs.
-            image_ids:
-              type: array
-              items:
-                type: string
-              description: Alias of setting_image_ids.
+      type: object
+      required: [setting_image_ids]
+      properties:
+        setting_image_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Setting image UUIDs. The selected set is replaced with the provided IDs.
     AttachSettingImageRequest:
       type: object
       required: [asset_id]
