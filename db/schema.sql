@@ -544,7 +544,6 @@ CREATE TABLE IF NOT EXISTS shots (
   description text,
   cover text,
   status shot_status NOT NULL DEFAULT 'not_started',
-  scene_setting_id uuid REFERENCES settings(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (episode_id, sort_index)
@@ -555,6 +554,14 @@ CREATE INDEX IF NOT EXISTS shots_episode_sort_idx
 
 CREATE INDEX IF NOT EXISTS shots_episode_status_idx
   ON shots (episode_id, status);
+
+-- Shot can have multiple scenes.
+CREATE TABLE IF NOT EXISTS shot_scenes (
+  shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+  setting_id uuid NOT NULL REFERENCES settings(id) ON DELETE RESTRICT,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (shot_id, setting_id)
+);
 
 CREATE TABLE IF NOT EXISTS shot_characters (
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
@@ -569,6 +576,9 @@ CREATE TABLE IF NOT EXISTS shot_items (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (shot_id, setting_id)
 );
+
+CREATE INDEX IF NOT EXISTS shot_scenes_setting_idx
+  ON shot_scenes (setting_id);
 
 CREATE INDEX IF NOT EXISTS shot_characters_setting_idx
   ON shot_characters (setting_id);
@@ -845,11 +855,15 @@ COMMENT ON COLUMN shots.shot_no IS '镜头号（可选：展示用/解析用）�
 COMMENT ON COLUMN shots.description IS '分镜描述（解析生成/手动编辑）。';
 COMMENT ON COLUMN shots.cover IS '封面图片地址（可选；图片 URL）。';
 COMMENT ON COLUMN shots.status IS '制作状态（未开始/制作中/已完成）。';
-COMMENT ON COLUMN shots.scene_setting_id IS '场景设定ID（settings.type=scene，应用侧保证）。';
 COMMENT ON COLUMN shots.created_at IS '创建时间。';
 COMMENT ON COLUMN shots.updated_at IS '更新时间（应用侧维护）。';
 COMMENT ON COLUMN shots.adopted_video_id IS '已采用的视频ID（shot_videos）。';
 COMMENT ON COLUMN shots.search_tsv IS '全文检索向量（由 description 生成，GIN 索引）。';
+
+COMMENT ON TABLE shot_scenes IS '镜头-场景关联表（一个镜头可包含多个场景/地点）。';
+COMMENT ON COLUMN shot_scenes.shot_id IS '镜头ID。';
+COMMENT ON COLUMN shot_scenes.setting_id IS '场景设定ID（settings.type=scene，应用侧保证）。';
+COMMENT ON COLUMN shot_scenes.created_at IS '创建时间。';
 
 COMMENT ON TABLE shot_characters IS '镜头-角色关联表（某个镜头出场的角色列表）。';
 COMMENT ON COLUMN shot_characters.shot_id IS '镜头ID。';

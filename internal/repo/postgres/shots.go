@@ -19,6 +19,71 @@ type ShotRepo struct {
 	pool *pgxpool.Pool
 }
 
+type settingWithModelRow interface {
+	Scan(dest ...any) error
+}
+
+func scanSettingWithSelectedImageAndModel(row settingWithModelRow) (service.Setting, error) {
+	var out service.Setting
+	var modelID *string
+	var modelType *string
+	var modelProvider *string
+	var modelCode *string
+	var modelDisplayName *string
+	var modelIsActive *bool
+	var modelCreatedAt *time.Time
+
+	if err := row.Scan(
+		&out.ID,
+		&out.Type,
+		&out.Name,
+		&out.Description,
+		&out.Origin,
+		&out.GenerationPrompt,
+		&out.PreferredModelID,
+		&out.CreatedAt,
+		&out.UpdatedAt,
+		&out.SelectedImageID,
+		&out.SelectedImageAssetID,
+		&out.SelectedImageURL,
+		&modelID,
+		&modelType,
+		&modelProvider,
+		&modelCode,
+		&modelDisplayName,
+		&modelIsActive,
+		&modelCreatedAt,
+	); err != nil {
+		return service.Setting{}, err
+	}
+
+	if modelID != nil {
+		var m service.Model
+		m.ID = *modelID
+		if modelType != nil {
+			m.Type = *modelType
+		}
+		if modelProvider != nil {
+			m.Provider = *modelProvider
+		}
+		if modelCode != nil {
+			m.Code = *modelCode
+		}
+		if modelDisplayName != nil {
+			m.DisplayName = *modelDisplayName
+		}
+		if modelIsActive != nil {
+			m.IsActive = *modelIsActive
+		}
+		if modelCreatedAt != nil {
+			m.CreatedAt = *modelCreatedAt
+		}
+		out.PreferredModel = &m
+	}
+
+	return out, nil
+}
+
 func (r *ShotRepo) ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -58,20 +123,19 @@ WHERE e.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT
-  s.id::text,
-  s.sort_index,
-  s.shot_no,
-  s.description,
-  s.cover,
-  s.status::text,
-  s.scene_setting_id::text,
-  s.created_at,
-  s.updated_at
-FROM shots s
-WHERE s.episode_id = $1::uuid
-ORDER BY s.sort_index ASC, s.created_at ASC
-`)
+	SELECT
+	  s.id::text,
+	  s.sort_index,
+	  s.shot_no,
+	  s.description,
+	  s.cover,
+	  s.status::text,
+	  s.created_at,
+	  s.updated_at
+	FROM shots s
+	WHERE s.episode_id = $1::uuid
+	ORDER BY s.sort_index ASC, s.created_at ASC
+	`)
 
 	args := []any{episodeID}
 	if limit != nil {
@@ -101,7 +165,6 @@ ORDER BY s.sort_index ASC, s.created_at ASC
 			&s.Description,
 			&s.Cover,
 			&s.Status,
-			&s.SceneSettingID,
 			&createdAt,
 			&updatedAt,
 		); err != nil {
@@ -113,6 +176,111 @@ ORDER BY s.sort_index ASC, s.created_at ASC
 	}
 
 	return out, true, true, rows.Err()
+}
+
+func (r *ShotRepo) CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string) (service.Shot, bool, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.Shot{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Shot{}, false, false, err
+	}
+
+	const qEpisodeLock = `
+SELECT 1
+FROM episodes e
+WHERE e.id = $1::uuid
+  AND e.project_id = $2::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qEpisodeLock, episodeID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, false, errors.New("invalid episode_id")
+		}
+		return service.Shot{}, true, false, err
+	}
+
+	const qMaxSortIndex = `
+SELECT COALESCE(MAX(s.sort_index), 0)
+FROM shots s
+WHERE s.episode_id = $1::uuid
+`
+	var maxSortIndex int64
+	if err := tx.QueryRow(ctx, qMaxSortIndex, episodeID).Scan(&maxSortIndex); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, true, errors.New("invalid episode_id")
+		}
+		return service.Shot{}, true, true, err
+	}
+
+	const maxInt32 = int64(2147483647)
+	nextSortIndex := maxSortIndex + 1
+	if nextSortIndex <= 0 || nextSortIndex > maxInt32 {
+		return service.Shot{}, true, true, errors.New("sort_index overflow")
+	}
+	next := int32(nextSortIndex)
+
+	shotNo := next
+	const qInsert = `
+INSERT INTO shots (episode_id, sort_index, shot_no, description)
+VALUES ($1::uuid, $2::int, $3::int, nullif($4::text, ''))
+RETURNING id::text, sort_index, shot_no, description, cover, status, created_at, updated_at
+`
+	var out service.Shot
+	var createdAt, updatedAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, episodeID, next, &shotNo, description).Scan(
+		&out.ID,
+		&out.SortIndex,
+		&out.ShotNo,
+		&out.Description,
+		&out.Cover,
+		&out.Status,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		return service.Shot{}, true, true, err
+	}
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.Shot{}, true, true, err
+	}
+	return out, true, true, nil
 }
 
 func (r *ShotRepo) ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error) {
@@ -318,23 +486,22 @@ WHERE p.id = $2
 	}
 
 	const qShot = `
-SELECT
-  s.id::text,
-  s.episode_id::text,
-  s.sort_index,
-  s.shot_no,
-  s.description,
-  s.cover,
-  s.status::text,
-  s.scene_setting_id::text,
-  s.adopted_video_id::text,
-  s.created_at,
-  s.updated_at
-FROM shots s
-JOIN episodes e ON e.id = s.episode_id
-WHERE s.id = $1::uuid
-  AND e.project_id = $2::uuid
-`
+	SELECT
+	  s.id::text,
+	  s.episode_id::text,
+	  s.sort_index,
+	  s.shot_no,
+	  s.description,
+	  s.cover,
+	  s.status::text,
+	  s.adopted_video_id::text,
+	  s.created_at,
+	  s.updated_at
+	FROM shots s
+	JOIN episodes e ON e.id = s.episode_id
+	WHERE s.id = $1::uuid
+	  AND e.project_id = $2::uuid
+	`
 	var shot service.ShotDetailShot
 	if err := r.pool.QueryRow(ctx, qShot, shotID, projectID).Scan(
 		&shot.ID,
@@ -344,7 +511,6 @@ WHERE s.id = $1::uuid
 		&shot.Description,
 		&shot.Cover,
 		&shot.Status,
-		&shot.SceneSettingID,
 		&shot.AdoptedVideoID,
 		&shot.CreatedAt,
 		&shot.UpdatedAt,
@@ -357,11 +523,12 @@ WHERE s.id = $1::uuid
 
 	detail := service.ShotDetail{
 		Shot:       shot,
+		Scenes:     []service.Setting{},
 		Characters: []service.Setting{},
 		Items:      []service.Setting{},
 	}
 
-	const qSettingWithSelectedImageAndModel = `
+	const qScenes = `
 SELECT
   s.id::text,
   s.type::text,
@@ -382,7 +549,8 @@ SELECT
   m.display_name,
   m.is_active,
   m.created_at
-FROM settings s
+FROM shot_scenes ss
+JOIN settings s ON s.id = ss.setting_id
 LEFT JOIN LATERAL (
   SELECT si.id, si.asset_id
   FROM setting_images si
@@ -393,70 +561,27 @@ LEFT JOIN LATERAL (
 ) sel ON true
 LEFT JOIN assets a ON a.id = sel.asset_id
 LEFT JOIN models m ON m.id = s.preferred_model_id
-WHERE s.id = $1::uuid
+WHERE ss.shot_id = $1::uuid
   AND s.project_id = $2::uuid
   AND s.deleted_at IS NULL
+  AND s.type = 'scene'::setting_type
+ORDER BY ss.created_at ASC, s.name ASC
 `
-	if shot.SceneSettingID != nil && *shot.SceneSettingID != "" {
-		var scene service.Setting
-		var modelID *string
-		var modelType *string
-		var modelProvider *string
-		var modelCode *string
-		var modelDisplayName *string
-		var modelIsActive *bool
-		var modelCreatedAt *time.Time
+	sceneRows, err := r.pool.Query(ctx, qScenes, shotID, projectID)
+	if err != nil {
+		return service.ShotDetail{}, true, true, err
+	}
+	defer sceneRows.Close()
 
-		if err := r.pool.QueryRow(ctx, qSettingWithSelectedImageAndModel, *shot.SceneSettingID, projectID).Scan(
-			&scene.ID,
-			&scene.Type,
-			&scene.Name,
-			&scene.Description,
-			&scene.Origin,
-			&scene.GenerationPrompt,
-			&scene.PreferredModelID,
-			&scene.CreatedAt,
-			&scene.UpdatedAt,
-			&scene.SelectedImageID,
-			&scene.SelectedImageAssetID,
-			&scene.SelectedImageURL,
-			&modelID,
-			&modelType,
-			&modelProvider,
-			&modelCode,
-			&modelDisplayName,
-			&modelIsActive,
-			&modelCreatedAt,
-		); err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return service.ShotDetail{}, true, true, err
-			}
-		} else if modelID != nil {
-			var m service.Model
-			m.ID = *modelID
-			if modelType != nil {
-				m.Type = *modelType
-			}
-			if modelProvider != nil {
-				m.Provider = *modelProvider
-			}
-			if modelCode != nil {
-				m.Code = *modelCode
-			}
-			if modelDisplayName != nil {
-				m.DisplayName = *modelDisplayName
-			}
-			if modelIsActive != nil {
-				m.IsActive = *modelIsActive
-			}
-			if modelCreatedAt != nil {
-				m.CreatedAt = *modelCreatedAt
-			}
-			scene.PreferredModel = &m
-			detail.Scene = &scene
-		} else {
-			detail.Scene = &scene
+	for sceneRows.Next() {
+		sc, err := scanSettingWithSelectedImageAndModel(sceneRows)
+		if err != nil {
+			return service.ShotDetail{}, true, true, err
 		}
+		detail.Scenes = append(detail.Scenes, sc)
+	}
+	if err := sceneRows.Err(); err != nil {
+		return service.ShotDetail{}, true, true, err
 	}
 
 	const qCharacters = `
@@ -505,60 +630,9 @@ ORDER BY sc.created_at ASC, s.name ASC
 	defer rows.Close()
 
 	for rows.Next() {
-		var ch service.Setting
-		var modelID *string
-		var modelType *string
-		var modelProvider *string
-		var modelCode *string
-		var modelDisplayName *string
-		var modelIsActive *bool
-		var modelCreatedAt *time.Time
-
-		if err := rows.Scan(
-			&ch.ID,
-			&ch.Type,
-			&ch.Name,
-			&ch.Description,
-			&ch.Origin,
-			&ch.GenerationPrompt,
-			&ch.PreferredModelID,
-			&ch.CreatedAt,
-			&ch.UpdatedAt,
-			&ch.SelectedImageID,
-			&ch.SelectedImageAssetID,
-			&ch.SelectedImageURL,
-			&modelID,
-			&modelType,
-			&modelProvider,
-			&modelCode,
-			&modelDisplayName,
-			&modelIsActive,
-			&modelCreatedAt,
-		); err != nil {
+		ch, err := scanSettingWithSelectedImageAndModel(rows)
+		if err != nil {
 			return service.ShotDetail{}, true, true, err
-		}
-		if modelID != nil {
-			var m service.Model
-			m.ID = *modelID
-			if modelType != nil {
-				m.Type = *modelType
-			}
-			if modelProvider != nil {
-				m.Provider = *modelProvider
-			}
-			if modelCode != nil {
-				m.Code = *modelCode
-			}
-			if modelDisplayName != nil {
-				m.DisplayName = *modelDisplayName
-			}
-			if modelIsActive != nil {
-				m.IsActive = *modelIsActive
-			}
-			if modelCreatedAt != nil {
-				m.CreatedAt = *modelCreatedAt
-			}
-			ch.PreferredModel = &m
 		}
 		detail.Characters = append(detail.Characters, ch)
 	}
@@ -612,60 +686,9 @@ ORDER BY si.created_at ASC, s.name ASC
 	defer itemRows.Close()
 
 	for itemRows.Next() {
-		var it service.Setting
-		var modelID *string
-		var modelType *string
-		var modelProvider *string
-		var modelCode *string
-		var modelDisplayName *string
-		var modelIsActive *bool
-		var modelCreatedAt *time.Time
-
-		if err := itemRows.Scan(
-			&it.ID,
-			&it.Type,
-			&it.Name,
-			&it.Description,
-			&it.Origin,
-			&it.GenerationPrompt,
-			&it.PreferredModelID,
-			&it.CreatedAt,
-			&it.UpdatedAt,
-			&it.SelectedImageID,
-			&it.SelectedImageAssetID,
-			&it.SelectedImageURL,
-			&modelID,
-			&modelType,
-			&modelProvider,
-			&modelCode,
-			&modelDisplayName,
-			&modelIsActive,
-			&modelCreatedAt,
-		); err != nil {
+		it, err := scanSettingWithSelectedImageAndModel(itemRows)
+		if err != nil {
 			return service.ShotDetail{}, true, true, err
-		}
-		if modelID != nil {
-			var m service.Model
-			m.ID = *modelID
-			if modelType != nil {
-				m.Type = *modelType
-			}
-			if modelProvider != nil {
-				m.Provider = *modelProvider
-			}
-			if modelCode != nil {
-				m.Code = *modelCode
-			}
-			if modelDisplayName != nil {
-				m.DisplayName = *modelDisplayName
-			}
-			if modelIsActive != nil {
-				m.IsActive = *modelIsActive
-			}
-			if modelCreatedAt != nil {
-				m.CreatedAt = *modelCreatedAt
-			}
-			it.PreferredModel = &m
 		}
 		detail.Items = append(detail.Items, it)
 	}
@@ -674,6 +697,682 @@ ORDER BY si.created_at ASC, s.name ASC
 	}
 
 	return detail, true, true, nil
+}
+
+func (r *ShotRepo) ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM shot_scenes ss
+JOIN settings s ON s.id = ss.setting_id
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE ss.shot_id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'scene'::setting_type
+ORDER BY ss.created_at ASC, s.name ASC
+`)
+
+	args := []any{shotID, projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.Setting, 0)
+	for rows.Next() {
+		sc, err := scanSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, true, true, err
+		}
+		out = append(out, sc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ListCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM shot_characters sc
+JOIN settings s ON s.id = sc.setting_id
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE sc.shot_id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'character'::setting_type
+ORDER BY sc.created_at ASC, s.name ASC
+`)
+
+	args := []any{shotID, projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.Setting, 0)
+	for rows.Next() {
+		ch, err := scanSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, true, true, err
+		}
+		out = append(out, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ListItems(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url,
+  m.id::text,
+  m.type::text,
+  m.provider,
+  m.code,
+  m.display_name,
+  m.is_active,
+  m.created_at
+FROM shot_items si
+JOIN settings s ON s.id = si.setting_id
+LEFT JOIN LATERAL (
+  SELECT ssi.id, ssi.asset_id
+  FROM setting_images ssi
+  WHERE ssi.setting_id = s.id
+    AND ssi.is_selected = true
+  ORDER BY ssi.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+LEFT JOIN models m ON m.id = s.preferred_model_id
+WHERE si.shot_id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'item'::setting_type
+ORDER BY si.created_at ASC, s.name ASC
+`)
+
+	args := []any{shotID, projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.Setting, 0)
+	for rows.Next() {
+		it, err := scanSettingWithSelectedImageAndModel(rows)
+		if err != nil {
+			return nil, true, true, err
+		}
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ReplaceScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, sceneSettingIDs []string) (projectOK bool, shotOK bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return false, false, errors.New("invalid project_id")
+		}
+		return false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, false, errors.New("invalid shot_id")
+		}
+		return true, false, err
+	}
+
+	// Validate all setting ids (scene type, same project, not soft-deleted).
+	if len(sceneSettingIDs) > 0 {
+		const qValidate = `
+WITH input AS (
+  SELECT (x)::uuid AS id
+  FROM unnest($1::text[]) AS x
+)
+SELECT COUNT(*)
+FROM input i
+JOIN settings s ON s.id = i.id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'scene'::setting_type
+`
+		var cnt int64
+		if err := tx.QueryRow(ctx, qValidate, sceneSettingIDs, projectID).Scan(&cnt); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+		if cnt != int64(len(sceneSettingIDs)) {
+			return true, true, errors.New("scene setting not found")
+		}
+	}
+
+	// Clear old links.
+	const qDeleteLinks = `
+DELETE FROM shot_scenes
+WHERE shot_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qDeleteLinks, shotID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid shot_id")
+		}
+		return true, true, err
+	}
+
+	// Insert new links.
+	if len(sceneSettingIDs) > 0 {
+		const qInsert = `
+INSERT INTO shot_scenes (shot_id, setting_id)
+SELECT $1::uuid, (x)::uuid
+FROM unnest($2::text[]) AS x
+`
+		if _, err := tx.Exec(ctx, qInsert, shotID, sceneSettingIDs); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, true, err
+	}
+	return true, true, nil
+}
+
+func (r *ShotRepo) ReplaceCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, characterSettingIDs []string) (projectOK bool, shotOK bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return false, false, errors.New("invalid project_id")
+		}
+		return false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, false, errors.New("invalid shot_id")
+		}
+		return true, false, err
+	}
+
+	if len(characterSettingIDs) > 0 {
+		const qValidate = `
+WITH input AS (
+  SELECT (x)::uuid AS id
+  FROM unnest($1::text[]) AS x
+)
+SELECT COUNT(*)
+FROM input i
+JOIN settings s ON s.id = i.id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'character'::setting_type
+`
+		var cnt int64
+		if err := tx.QueryRow(ctx, qValidate, characterSettingIDs, projectID).Scan(&cnt); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+		if cnt != int64(len(characterSettingIDs)) {
+			return true, true, errors.New("character setting not found")
+		}
+	}
+
+	const qDeleteLinks = `
+DELETE FROM shot_characters
+WHERE shot_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qDeleteLinks, shotID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid shot_id")
+		}
+		return true, true, err
+	}
+
+	if len(characterSettingIDs) > 0 {
+		const qInsert = `
+INSERT INTO shot_characters (shot_id, setting_id)
+SELECT $1::uuid, (x)::uuid
+FROM unnest($2::text[]) AS x
+`
+		if _, err := tx.Exec(ctx, qInsert, shotID, characterSettingIDs); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, true, err
+	}
+	return true, true, nil
+}
+
+func (r *ShotRepo) ReplaceItems(ctx context.Context, requesterUserID string, projectID string, shotID string, itemSettingIDs []string) (projectOK bool, shotOK bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return false, false, errors.New("invalid project_id")
+		}
+		return false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, false, errors.New("invalid shot_id")
+		}
+		return true, false, err
+	}
+
+	if len(itemSettingIDs) > 0 {
+		const qValidate = `
+WITH input AS (
+  SELECT (x)::uuid AS id
+  FROM unnest($1::text[]) AS x
+)
+SELECT COUNT(*)
+FROM input i
+JOIN settings s ON s.id = i.id
+WHERE s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+  AND s.type = 'item'::setting_type
+`
+		var cnt int64
+		if err := tx.QueryRow(ctx, qValidate, itemSettingIDs, projectID).Scan(&cnt); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+		if cnt != int64(len(itemSettingIDs)) {
+			return true, true, errors.New("item setting not found")
+		}
+	}
+
+	const qDeleteLinks = `
+DELETE FROM shot_items
+WHERE shot_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qDeleteLinks, shotID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return true, true, errors.New("invalid shot_id")
+		}
+		return true, true, err
+	}
+
+	if len(itemSettingIDs) > 0 {
+		const qInsert = `
+INSERT INTO shot_items (shot_id, setting_id)
+SELECT $1::uuid, (x)::uuid
+FROM unnest($2::text[]) AS x
+`
+		if _, err := tx.Exec(ctx, qInsert, shotID, itemSettingIDs); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return true, true, errors.New("invalid setting_ids")
+			}
+			return true, true, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, true, err
+	}
+	return true, true, nil
 }
 
 func (r *ShotRepo) ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, bool, bool, error) {
@@ -1008,7 +1707,7 @@ RETURNING 1
 	return true, true, true, nil
 }
 
-func (r *ShotRepo) InsertRelative(ctx context.Context, requesterUserID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, bool, bool, error) {
+func (r *ShotRepo) InsertRelativeByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, bool, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return service.Shot{}, false, false, err
@@ -1046,16 +1745,16 @@ WHERE p.id = $2
 	}
 
 	const qAnchor = `
-SELECT s.episode_id::text, s.sort_index
+SELECT s.sort_index
 FROM shots s
 JOIN episodes e ON e.id = s.episode_id
 WHERE s.id = $1::uuid
   AND e.project_id = $2::uuid
+  AND s.episode_id = $3::uuid
 FOR UPDATE
 `
-	var episodeID string
 	var anchorSortIndex int32
-	if err := tx.QueryRow(ctx, qAnchor, anchorShotID, projectID).Scan(&episodeID, &anchorSortIndex); err != nil {
+	if err := tx.QueryRow(ctx, qAnchor, anchorShotID, projectID, episodeID).Scan(&anchorSortIndex); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Shot{}, true, false, nil
 		}
@@ -1140,51 +1839,25 @@ WHERE episode_id = $1::uuid
 		return service.Shot{}, true, true, err
 	}
 
-	if sceneSettingID != nil {
-		const qSceneSettingOK = `
-SELECT 1
-FROM settings s
-WHERE s.id = $1::uuid
-  AND s.project_id = $2::uuid
-  AND s.type = 'scene'::setting_type
-  AND s.deleted_at IS NULL
-`
-		if err := tx.QueryRow(ctx, qSceneSettingOK, *sceneSettingID, projectID).Scan(&ok); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return service.Shot{}, true, true, errors.New("scene setting not found")
-			}
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
-				return service.Shot{}, true, true, errors.New("invalid scene_setting_id")
-			}
-			return service.Shot{}, true, true, err
-		}
-	}
-
 	shotNo := targetSortIndex
 
 	const qInsert = `
-INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
-VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
-RETURNING id::text, sort_index, shot_no, description, cover, status, scene_setting_id::text, created_at, updated_at
+INSERT INTO shots (episode_id, sort_index, shot_no, description)
+VALUES ($1::uuid, $2, $3, nullif($4::text, ''))
+RETURNING id::text, sort_index, shot_no, description, cover, status, created_at, updated_at
 `
 	var out service.Shot
 	var createdAt, updatedAt time.Time
-	if err := tx.QueryRow(ctx, qInsert, episodeID, targetSortIndex, &shotNo, description, sceneSettingID).Scan(
+	if err := tx.QueryRow(ctx, qInsert, episodeID, targetSortIndex, &shotNo, description).Scan(
 		&out.ID,
 		&out.SortIndex,
 		&out.ShotNo,
 		&out.Description,
 		&out.Cover,
 		&out.Status,
-		&out.SceneSettingID,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
-			return service.Shot{}, true, true, errors.New("invalid scene_setting_id")
-		}
 		return service.Shot{}, true, true, err
 	}
 	out.CreatedAt = createdAt
@@ -1757,22 +2430,21 @@ WHERE j.id = $1::uuid
 	return job, true, true, true, nil
 }
 
-func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, sceneSettingID *string) (service.Shot, error) {
+func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string) (service.Shot, error) {
 	const qInsert = `
-INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
-VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
-RETURNING id::text, sort_index, shot_no, description, cover, status, scene_setting_id::text, created_at, updated_at
+INSERT INTO shots (episode_id, sort_index, shot_no, description)
+VALUES ($1::uuid, $2, $3, nullif($4::text, ''))
+RETURNING id::text, sort_index, shot_no, description, cover, status, created_at, updated_at
 `
 	var s service.Shot
 	var createdAt, updatedAt time.Time
-	if err := r.pool.QueryRow(ctx, qInsert, episodeID, sortIndex, shotNo, description, sceneSettingID).Scan(
+	if err := r.pool.QueryRow(ctx, qInsert, episodeID, sortIndex, shotNo, description).Scan(
 		&s.ID,
 		&s.SortIndex,
 		&s.ShotNo,
 		&s.Description,
 		&s.Cover,
 		&s.Status,
-		&s.SceneSettingID,
 		&createdAt,
 		&updatedAt,
 	); err != nil {

@@ -89,10 +89,16 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	// - Shots:                nested under episodes for list/create; direct endpoint for detail/update.
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListByEpisode)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateByEpisode)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}/shots/order", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ReorderByEpisode)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.Get)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/scenes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListScenes)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/characters", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListCharacters)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/items", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListItems)))
+	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/scenes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ReplaceScenes)))
+	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/characters", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ReplaceCharacters)))
+	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/items", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ReplaceItems)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.Delete)))
-	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/insert", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.Insert)))
 
 	// - Shot image generation & images
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateImageJob)))

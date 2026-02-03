@@ -15,10 +15,17 @@ import (
 
 type ShotService interface {
 	ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
+	CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error)
+	InsertRelativeByEpisode(ctx context.Context, userID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, error)
 	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
 	GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
+	ListScenes(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
+	ListCharacters(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
+	ListItems(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
+	ReplaceScenes(ctx context.Context, userID string, projectID string, shotID string, sceneSettingIDs []string) error
+	ReplaceCharacters(ctx context.Context, userID string, projectID string, shotID string, characterSettingIDs []string) error
+	ReplaceItems(ctx context.Context, userID string, projectID string, shotID string, itemSettingIDs []string) error
 	Delete(ctx context.Context, userID string, projectID string, shotID string) error
-	InsertRelative(ctx context.Context, userID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, error)
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
@@ -45,9 +52,14 @@ type ShotDTO struct {
 	Description    *string `json:"description,omitempty"`
 	Cover          *string `json:"cover,omitempty"`
 	Status         string  `json:"status"`
-	SceneSettingID *string `json:"scene_setting_id,omitempty"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
+}
+
+type CreateShotRequest struct {
+	Description  *string `json:"description,omitempty"`
+	AnchorShotID *string `json:"anchor_shot_id,omitempty"`
+	Position     *string `json:"position,omitempty"`
 }
 
 func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
@@ -102,12 +114,72 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 			Description:    s.Description,
 			Cover:          s.Cover,
 			Status:         s.Status,
-			SceneSettingID: s.SceneSettingID,
 			CreatedAt:      s.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:      s.UpdatedAt.Format(time.RFC3339),
 		})
 	}
 	response.OK(w, out)
+}
+
+func (h *ShotHandler) CreateByEpisode(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	episodeID := r.PathValue("episodeId")
+	if episodeID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing episodeId")
+		return
+	}
+
+	var req CreateShotRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	var item service.Shot
+	var err error
+	if req.AnchorShotID == nil || strings.TrimSpace(*req.AnchorShotID) == "" {
+		item, err = h.svc.CreateByEpisode(r.Context(), userID, projectID, episodeID, req.Description)
+	} else {
+		if req.Position == nil || strings.TrimSpace(*req.Position) == "" {
+			response.Err(w, http.StatusBadRequest, "bad_request", "position is required when anchor_shot_id is provided")
+			return
+		}
+		item, err = h.svc.InsertRelativeByEpisode(r.Context(), userID, projectID, episodeID, strings.TrimSpace(*req.AnchorShotID), *req.Position, req.Description)
+	}
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "episode not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "episode_id is required", "shot_id is required", "invalid position", "invalid project_id", "invalid episode_id", "invalid shot_id", "sort_index overflow":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotDTO{
+		ID:          item.ID,
+		SortIndex:   item.SortIndex,
+		ShotNo:      item.ShotNo,
+		Description: item.Description,
+		Cover:       item.Cover,
+		Status:      item.Status,
+		CreatedAt:   item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:   item.UpdatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
 }
 
 type ReorderShotsRequest struct {
@@ -170,6 +242,37 @@ type SettingWithModelDTO struct {
 	UpdatedAt            string    `json:"updated_at"`
 }
 
+func toSettingWithModelDTO(s service.Setting) SettingWithModelDTO {
+	var preferredModel *ModelDTO
+	if s.PreferredModel != nil {
+		preferredModel = &ModelDTO{
+			ID:          s.PreferredModel.ID,
+			Type:        s.PreferredModel.Type,
+			Provider:    s.PreferredModel.Provider,
+			Code:        s.PreferredModel.Code,
+			DisplayName: s.PreferredModel.DisplayName,
+			IsActive:    s.PreferredModel.IsActive,
+			CreatedAt:   s.PreferredModel.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+
+	return SettingWithModelDTO{
+		ID:                   s.ID,
+		Type:                 s.Type,
+		Name:                 s.Name,
+		Description:          s.Description,
+		Origin:               s.Origin,
+		GenerationPrompt:     s.GenerationPrompt,
+		PreferredModelID:     s.PreferredModelID,
+		PreferredModel:       preferredModel,
+		SelectedImageID:      s.SelectedImageID,
+		SelectedImageAssetID: s.SelectedImageAssetID,
+		SelectedImageURL:     s.SelectedImageURL,
+		CreatedAt:            s.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:            s.UpdatedAt.Format(time.RFC3339),
+	}
+}
+
 type ShotDetailShotDTO struct {
 	ID             string  `json:"id"`
 	EpisodeID      string  `json:"episode_id"`
@@ -178,7 +281,6 @@ type ShotDetailShotDTO struct {
 	Description    *string `json:"description,omitempty"`
 	Cover          *string `json:"cover,omitempty"`
 	Status         string  `json:"status"`
-	SceneSettingID *string `json:"scene_setting_id,omitempty"`
 	AdoptedVideoID *string `json:"adopted_video_id,omitempty"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
@@ -186,7 +288,7 @@ type ShotDetailShotDTO struct {
 
 type ShotDetailDTO struct {
 	Shot       ShotDetailShotDTO     `json:"shot"`
-	Scene      *SettingWithModelDTO  `json:"scene,omitempty"`
+	Scenes     []SettingWithModelDTO `json:"scenes"`
 	Characters []SettingWithModelDTO `json:"characters"`
 	Items      []SettingWithModelDTO `json:"items"`
 }
@@ -223,49 +325,17 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	toSetting := func(s service.Setting) SettingWithModelDTO {
-		var preferredModel *ModelDTO
-		if s.PreferredModel != nil {
-			preferredModel = &ModelDTO{
-				ID:          s.PreferredModel.ID,
-				Type:        s.PreferredModel.Type,
-				Provider:    s.PreferredModel.Provider,
-				Code:        s.PreferredModel.Code,
-				DisplayName: s.PreferredModel.DisplayName,
-				IsActive:    s.PreferredModel.IsActive,
-				CreatedAt:   s.PreferredModel.CreatedAt.UTC().Format(time.RFC3339),
-			}
-		}
-
-		return SettingWithModelDTO{
-			ID:                   s.ID,
-			Type:                 s.Type,
-			Name:                 s.Name,
-			Description:          s.Description,
-			Origin:               s.Origin,
-			GenerationPrompt:     s.GenerationPrompt,
-			PreferredModelID:     s.PreferredModelID,
-			PreferredModel:       preferredModel,
-			SelectedImageID:      s.SelectedImageID,
-			SelectedImageAssetID: s.SelectedImageAssetID,
-			SelectedImageURL:     s.SelectedImageURL,
-			CreatedAt:            s.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:            s.UpdatedAt.Format(time.RFC3339),
-		}
-	}
-
-	var scene *SettingWithModelDTO
-	if item.Scene != nil {
-		s := toSetting(*item.Scene)
-		scene = &s
+	scenes := make([]SettingWithModelDTO, 0, len(item.Scenes))
+	for _, sc := range item.Scenes {
+		scenes = append(scenes, toSettingWithModelDTO(sc))
 	}
 	characters := make([]SettingWithModelDTO, 0, len(item.Characters))
 	for _, c := range item.Characters {
-		characters = append(characters, toSetting(c))
+		characters = append(characters, toSettingWithModelDTO(c))
 	}
 	items := make([]SettingWithModelDTO, 0, len(item.Items))
 	for _, it := range item.Items {
-		items = append(items, toSetting(it))
+		items = append(items, toSettingWithModelDTO(it))
 	}
 
 	out := ShotDetailDTO{
@@ -277,16 +347,329 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 			Description:    item.Shot.Description,
 			Cover:          item.Shot.Cover,
 			Status:         item.Shot.Status,
-			SceneSettingID: item.Shot.SceneSettingID,
 			AdoptedVideoID: item.Shot.AdoptedVideoID,
 			CreatedAt:      item.Shot.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:      item.Shot.UpdatedAt.Format(time.RFC3339),
 		},
-		Scene:      scene,
+		Scenes:     scenes,
 		Characters: characters,
 		Items:      items,
 	}
 	response.OK(w, out)
+}
+
+func (h *ShotHandler) ListScenes(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	// Enforce pagination for this endpoint.
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	items, err := h.svc.ListScenes(r.Context(), userID, projectID, shotID, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := make([]SettingWithModelDTO, 0, len(items))
+	for _, s := range items {
+		out = append(out, toSettingWithModelDTO(s))
+	}
+	response.OK(w, out)
+}
+
+func (h *ShotHandler) ListCharacters(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	// Enforce pagination for this endpoint.
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	items, err := h.svc.ListCharacters(r.Context(), userID, projectID, shotID, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := make([]SettingWithModelDTO, 0, len(items))
+	for _, s := range items {
+		out = append(out, toSettingWithModelDTO(s))
+	}
+	response.OK(w, out)
+}
+
+func (h *ShotHandler) ListItems(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	// Enforce pagination for this endpoint.
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	items, err := h.svc.ListItems(r.Context(), userID, projectID, shotID, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := make([]SettingWithModelDTO, 0, len(items))
+	for _, s := range items {
+		out = append(out, toSettingWithModelDTO(s))
+	}
+	response.OK(w, out)
+}
+
+type ReplaceShotSettingIDsRequest struct {
+	SettingIDs []string `json:"setting_ids"`
+	IDs        []string `json:"ids"`
+}
+
+func (h *ShotHandler) ReplaceScenes(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req ReplaceShotSettingIDsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	ids := req.SettingIDs
+	if ids == nil {
+		ids = req.IDs
+	}
+	if ids == nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_ids are required")
+		return
+	}
+
+	if err := h.svc.ReplaceScenes(r.Context(), userID, projectID, shotID, ids); err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "scene setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "invalid setting_ids", "duplicate setting_id", "invalid project_id", "invalid shot_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}
+
+func (h *ShotHandler) ReplaceCharacters(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req ReplaceShotSettingIDsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	ids := req.SettingIDs
+	if ids == nil {
+		ids = req.IDs
+	}
+	if ids == nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_ids are required")
+		return
+	}
+
+	if err := h.svc.ReplaceCharacters(r.Context(), userID, projectID, shotID, ids); err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "character setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "invalid setting_ids", "duplicate setting_id", "invalid project_id", "invalid shot_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}
+
+func (h *ShotHandler) ReplaceItems(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req ReplaceShotSettingIDsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	ids := req.SettingIDs
+	if ids == nil {
+		ids = req.IDs
+	}
+	if ids == nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_ids are required")
+		return
+	}
+
+	if err := h.svc.ReplaceItems(r.Context(), userID, projectID, shotID, ids); err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "item setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "invalid setting_ids", "duplicate setting_id", "invalid project_id", "invalid shot_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
 }
 
 func (h *ShotHandler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -321,64 +704,6 @@ func (h *ShotHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, map[string]any{"ok": true})
-}
-
-type InsertShotRequest struct {
-	Position       string  `json:"position"`
-	Description    *string `json:"description,omitempty"`
-	SceneSettingID *string `json:"scene_setting_id,omitempty"`
-}
-
-func (h *ShotHandler) Insert(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.UserIDFromContext(r.Context())
-	if !ok {
-		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
-		return
-	}
-	projectID := r.PathValue("projectId")
-	if projectID == "" {
-		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
-		return
-	}
-	anchorShotID := r.PathValue("shotId")
-	if anchorShotID == "" {
-		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
-		return
-	}
-
-	var req InsertShotRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
-		return
-	}
-
-	item, err := h.svc.InsertRelative(r.Context(), userID, projectID, anchorShotID, req.Position, req.Description, req.SceneSettingID)
-	if err != nil {
-		switch err.Error() {
-		case "project not found", "shot not found", "scene setting not found":
-			response.Err(w, http.StatusNotFound, "not_found", err.Error())
-			return
-		case "project_id is required", "shot_id is required", "invalid position", "invalid project_id", "invalid shot_id", "invalid scene_setting_id", "sort_index overflow":
-			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		default:
-			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
-			return
-		}
-	}
-
-	out := ShotDTO{
-		ID:             item.ID,
-		SortIndex:      item.SortIndex,
-		ShotNo:         item.ShotNo,
-		Description:    item.Description,
-		Cover:          item.Cover,
-		Status:         item.Status,
-		SceneSettingID: item.SceneSettingID,
-		CreatedAt:      item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:      item.UpdatedAt.Format(time.RFC3339),
-	}
-	response.Created(w, out)
 }
 
 type ShotVideoDTO struct {

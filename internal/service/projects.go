@@ -467,34 +467,39 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		return fmt.Errorf("cleanup shots: %w", err)
 	}
 
-	for _, shot := range resp.Shots {
-		var sceneSettingID *string
+		for _, shot := range resp.Shots {
+			sceneSettingIDs := make([]string, 0, 2)
 
-		// Find scene ref
-		for _, refKey := range shot.EntityRefs {
-			if dbID, ok := entityIDMap[refKey]; ok {
-				// Check if this entity is a scene?
-				// We need to know the type from the Entity map.
-				if ent, ok := resp.Entities[refKey]; ok && strings.ToLower(ent.Type) == "scene" {
-					id := dbID
-					sceneSettingID = &id
-					break
+			// Find scene ref
+			for _, refKey := range shot.EntityRefs {
+				if dbID, ok := entityIDMap[refKey]; ok {
+					// Check if this entity is a scene?
+					// We need to know the type from the Entity map.
+					if ent, ok := resp.Entities[refKey]; ok && strings.ToLower(ent.Type) == "scene" {
+						sceneSettingIDs = append(sceneSettingIDs, dbID)
+					}
 				}
 			}
-		}
 
 		desc := shot.VisualDescription
 		if shot.Dialogue != "" {
 			desc += "\n\nDialogue: " + shot.Dialogue
 		}
 
-		_, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, sceneSettingID)
-		if err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", ep.ID, "shot_seq", shot.Sequence, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
+			created, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc)
+			if err != nil {
+				_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+				slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", ep.ID, "shot_seq", shot.Sequence, "err", err, "took_ms", time.Since(start).Milliseconds())
+				return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
+			}
+
+			// Attach scenes (0..n) for this shot.
+			if _, _, err := s.shotRepo.ReplaceScenes(ctx, userID, projectID, created.ID, sceneSettingIDs); err != nil {
+				_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
+				slog.Error("parse script failed", "stage", "attach_shot_scenes", "project_id", projectID, "episode_id", ep.ID, "shot_id", created.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
+				return fmt.Errorf("attach shot scenes %d: %w", shot.Sequence, err)
+			}
 		}
-	}
 
 	if err := s.repo.UpdateScriptStatus(ctx, userID, projectID, "parsed"); err != nil {
 		// Just log error? MVP: return error but the parsing effectively succeeded.

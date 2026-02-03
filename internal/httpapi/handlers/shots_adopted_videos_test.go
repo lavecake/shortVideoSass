@@ -20,16 +20,37 @@ type shotServiceStub struct {
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
 	panic("not implemented")
 }
+func (s *shotServiceStub) CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error) {
+	panic("not implemented")
+}
+func (s *shotServiceStub) InsertRelativeByEpisode(ctx context.Context, userID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, error) {
+	panic("not implemented")
+}
 func (s *shotServiceStub) ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error {
 	panic("not implemented")
 }
 func (s *shotServiceStub) GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error) {
 	panic("not implemented")
 }
-func (s *shotServiceStub) Delete(ctx context.Context, userID string, projectID string, shotID string) error {
+func (s *shotServiceStub) ListScenes(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error) {
 	panic("not implemented")
 }
-func (s *shotServiceStub) InsertRelative(ctx context.Context, userID string, projectID string, anchorShotID string, position string, description *string, sceneSettingID *string) (service.Shot, error) {
+func (s *shotServiceStub) ListCharacters(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error) {
+	panic("not implemented")
+}
+func (s *shotServiceStub) ListItems(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error) {
+	panic("not implemented")
+}
+func (s *shotServiceStub) ReplaceScenes(ctx context.Context, userID string, projectID string, shotID string, sceneSettingIDs []string) error {
+	panic("not implemented")
+}
+func (s *shotServiceStub) ReplaceCharacters(ctx context.Context, userID string, projectID string, shotID string, characterSettingIDs []string) error {
+	panic("not implemented")
+}
+func (s *shotServiceStub) ReplaceItems(ctx context.Context, userID string, projectID string, shotID string, itemSettingIDs []string) error {
+	panic("not implemented")
+}
+func (s *shotServiceStub) Delete(ctx context.Context, userID string, projectID string, shotID string) error {
 	panic("not implemented")
 }
 func (s *shotServiceStub) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {

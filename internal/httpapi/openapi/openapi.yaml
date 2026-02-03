@@ -1240,6 +1240,32 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShots"
                   - $ref: "#/components/schemas/EnvelopeError"
+    post:
+      tags: [Shots]
+      summary: Create a shot under an episode (append or insert)
+      description: |
+        If `anchor_shot_id` is not provided, appends a new shot to the end of the episode.
+        If `anchor_shot_id` is provided, inserts a new shot relative to that anchor within the same episode using `position` (before/after).
+        If the episode has no shots, omit `anchor_shot_id` to create the first shot with sort_index = 1.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShotRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeShot"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/episodes/{episodeId}/shots/order:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1305,15 +1331,50 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /api/v1/projects/{projectId}/shots/{shotId}/insert:
+
+  /api/v1/projects/{projectId}/shots/{shotId}/scenes:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
-    post:
+    get:
       tags: [Shots]
-      summary: Insert shot before/after an anchor shot
+      summary: List shot scenes
       description: |
-        Inserts a new shot relative to the anchor shot. This endpoint will shift affected shots' `sort_index` and keep `shot_no = sort_index`.
+        Lists scenes linked to the shot.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingWithModels"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [Shots]
+      summary: Replace shot scenes
+      description: |
+        Replaces scenes linked to the shot by deleting existing links and inserting the provided list.
       security:
         - bearerAuth: []
       requestBody:
@@ -1321,16 +1382,136 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/InsertShotRequest"
+              $ref: "#/components/schemas/ReplaceShotSettingIDsRequest"
       responses:
-        "201":
-          description: Created
+        "200":
+          description: OK
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeShot"
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/shots/{shotId}/characters:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    get:
+      tags: [Shots]
+      summary: List shot characters
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
         "200":
-          $ref: "#/components/responses/BusinessError"
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingWithModels"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [Shots]
+      summary: Replace shot characters
+      description: Replaces character links for the shot by deleting existing links and inserting the provided list.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceShotSettingIDsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/shots/{shotId}/items:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+    get:
+      tags: [Shots]
+      summary: List shot items
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSettingWithModels"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [Shots]
+      summary: Replace shot items
+      description: Replaces item links for the shot by deleting existing links and inserting the provided list.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceShotSettingIDsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/shots/{shotId}/image-jobs:
@@ -2423,9 +2604,6 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
-        scene_setting_id:
-          type: string
-          nullable: true
         created_at:
           type: string
           format: date-time
@@ -2485,9 +2663,6 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
-        scene_setting_id:
-          type: string
-          nullable: true
         adopted_video_id:
           type: string
           nullable: true
@@ -2586,14 +2761,15 @@ components:
 
     ShotDetail:
       type: object
-      required: [shot, characters, items]
+      required: [shot, scenes, characters, items]
       properties:
         shot:
           $ref: "#/components/schemas/ShotDetailShot"
-        scene:
-          allOf:
-            - $ref: "#/components/schemas/SettingWithModel"
-          nullable: true
+        scenes:
+          type: array
+          description: Scenes linked to this shot.
+          items:
+            $ref: "#/components/schemas/SettingWithModel"
         characters:
           type: array
           items:
@@ -2615,6 +2791,21 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/ShotDetail"
+
+    EnvelopeSettingWithModels:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingWithModel"
 
     ShotVideo:
       type: object
@@ -2767,20 +2958,21 @@ components:
             image: []
             watermark: false
 
-    InsertShotRequest:
+    CreateShotRequest:
       type: object
-      required: [position]
       properties:
-        position:
-          type: string
-          description: Insert position relative to the anchor shot.
-          enum: [before, after]
         description:
           type: string
           nullable: true
-        scene_setting_id:
+        anchor_shot_id:
           type: string
           nullable: true
+          description: Optional anchor shot id to insert before/after within the same episode.
+        position:
+          type: string
+          nullable: true
+          description: Required when anchor_shot_id is provided.
+          enum: [before, after]
 
     ReorderShotsRequest:
       type: object
@@ -2789,6 +2981,21 @@ components:
         shot_ids:
           type: array
           description: Full ordered list of shot IDs under the episode.
+          items:
+            type: string
+
+    ReplaceShotSettingIDsRequest:
+      type: object
+      required: [setting_ids]
+      properties:
+        setting_ids:
+          type: array
+          description: Full replacement list of setting IDs (can be empty to clear).
+          items:
+            type: string
+        ids:
+          type: array
+          description: Alias of setting_ids.
           items:
             type: string
 
