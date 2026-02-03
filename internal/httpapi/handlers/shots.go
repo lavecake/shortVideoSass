@@ -19,6 +19,7 @@ type ShotService interface {
 	InsertRelativeByEpisode(ctx context.Context, userID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, error)
 	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
 	GetDetail(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
+	UpdateDescription(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
 	ListScenes(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
 	ListCharacters(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
 	ListItems(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, error)
@@ -46,20 +47,47 @@ func NewShotHandler(svc ShotService) *ShotHandler {
 }
 
 type ShotDTO struct {
-	ID             string  `json:"id"`
-	SortIndex      int32   `json:"sort_index"`
-	ShotNo         *int32  `json:"shot_no,omitempty"`
-	Description    *string `json:"description,omitempty"`
-	Cover          *string `json:"cover,omitempty"`
-	Status         string  `json:"status"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
+	ID          string  `json:"id"`
+	SortIndex   int32   `json:"sort_index"`
+	ShotNo      *int32  `json:"shot_no,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Cover       *string `json:"cover,omitempty"`
+	Status      string  `json:"status"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 }
 
 type CreateShotRequest struct {
 	Description  *string `json:"description,omitempty"`
 	AnchorShotID *string `json:"anchor_shot_id,omitempty"`
 	Position     *string `json:"position,omitempty"`
+}
+
+type PatchShotRequest struct {
+	Description *string `json:"description"`
+
+	descriptionSet bool
+}
+
+func (r *PatchShotRequest) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	if v, ok := raw["description"]; ok {
+		r.descriptionSet = true
+		if string(v) == "null" {
+			r.Description = nil
+			return nil
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return err
+		}
+		r.Description = &s
+	}
+	return nil
 }
 
 func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
@@ -108,14 +136,14 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 	out := make([]ShotDTO, 0, len(items))
 	for _, s := range items {
 		out = append(out, ShotDTO{
-			ID:             s.ID,
-			SortIndex:      s.SortIndex,
-			ShotNo:         s.ShotNo,
-			Description:    s.Description,
-			Cover:          s.Cover,
-			Status:         s.Status,
-			CreatedAt:      s.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:      s.UpdatedAt.Format(time.RFC3339),
+			ID:          s.ID,
+			SortIndex:   s.SortIndex,
+			ShotNo:      s.ShotNo,
+			Description: s.Description,
+			Cover:       s.Cover,
+			Status:      s.Status,
+			CreatedAt:   s.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:   s.UpdatedAt.Format(time.RFC3339),
 		})
 	}
 	response.OK(w, out)
@@ -354,6 +382,61 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 		Scenes:     scenes,
 		Characters: characters,
 		Items:      items,
+	}
+	response.OK(w, out)
+}
+
+func (h *ShotHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req PatchShotRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if !req.descriptionSet {
+		response.Err(w, http.StatusBadRequest, "bad_request", "description is required")
+		return
+	}
+
+	item, err := h.svc.UpdateDescription(r.Context(), userID, projectID, shotID, req.Description)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "invalid project_id", "invalid shot_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotDTO{
+		ID:          item.ID,
+		SortIndex:   item.SortIndex,
+		ShotNo:      item.ShotNo,
+		Description: item.Description,
+		Cover:       item.Cover,
+		Status:      item.Status,
+		CreatedAt:   item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:   item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.OK(w, out)
 }
@@ -1278,8 +1361,8 @@ func (h *ShotHandler) GetVideoJob(w http.ResponseWriter, r *http.Request) {
 }
 
 type AdoptShotVideoRequest struct {
-	ShotVideoID string `json:"shot_video_id"`
-	VideoID     string `json:"video_id"`
+	ShotVideoID string  `json:"shot_video_id"`
+	VideoID     string  `json:"video_id"`
 	Cover       *string `json:"cover,omitempty"`
 }
 

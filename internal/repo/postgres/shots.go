@@ -699,6 +699,80 @@ ORDER BY si.created_at ASC, s.name ASC
 	return detail, true, true, nil
 }
 
+func (r *ShotRepo) UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (service.Shot, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Shot{}, false, false, err
+	}
+
+	const q = `
+UPDATE shots s
+SET description = NULLIF($3::text, ''),
+    updated_at = now()
+FROM episodes e
+WHERE s.id = $1::uuid
+  AND s.episode_id = e.id
+  AND e.project_id = $2::uuid
+RETURNING
+  s.id::text,
+  s.sort_index,
+  s.shot_no,
+  s.description,
+  s.cover,
+  s.status::text,
+  s.created_at,
+  s.updated_at
+`
+	var out service.Shot
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, q, shotID, projectID, description).Scan(
+		&out.ID,
+		&out.SortIndex,
+		&out.ShotNo,
+		&out.Description,
+		&out.Cover,
+		&out.Status,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, false, errors.New("invalid shot_id")
+		}
+		return service.Shot{}, true, false, err
+	}
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+	return out, true, true, nil
+}
+
 func (r *ShotRepo) ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.Setting, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
