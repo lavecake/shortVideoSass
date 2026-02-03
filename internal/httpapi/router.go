@@ -29,6 +29,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	configHandler := handlers.NewConfigHandler(svcs.Models)
 	creditPackageHandler := handlers.NewCreditPackageHandler(svcs.Credits)
 	paymentHandler := handlers.NewPaymentHandler(svcs.Payments)
+	polishingHandler := handlers.NewPolishingHandler(svcs.Polishing)
 
 	mux.HandleFunc("GET "+apiV1Prefix+"/config", configHandler.V1Config)
 	mux.HandleFunc("GET "+apiV1Prefix+"/credit-packages", creditPackageHandler.V1ListActive)
@@ -102,6 +103,13 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetVideoJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListVideos)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/adopted-video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.AdoptVideo)))
+
+	// - Text Polishing (protected)
+	mux.Handle("POST "+apiV1Prefix+"/polish/character", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishCharacter)))
+	mux.Handle("POST "+apiV1Prefix+"/polish/scene", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishScene)))
+	mux.Handle("POST "+apiV1Prefix+"/polish/item", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishItem)))
+	mux.Handle("POST "+apiV1Prefix+"/polish/storyboard", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishStoryboard)))
+	mux.Handle("POST "+apiV1Prefix+"/polish/video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(polishingHandler.PolishVideo)))
 
 	return mux
 }
