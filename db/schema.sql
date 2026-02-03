@@ -542,6 +542,7 @@ CREATE TABLE IF NOT EXISTS shots (
   sort_index int NOT NULL CHECK (sort_index > 0),
   shot_no int,
   description text,
+  cover text,
   status shot_status NOT NULL DEFAULT 'not_started',
   scene_setting_id uuid REFERENCES settings(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -647,6 +648,9 @@ CREATE INDEX IF NOT EXISTS shot_videos_shot_created_idx
 
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS adopted_video_id uuid;
+
+ALTER TABLE shots
+  ADD COLUMN IF NOT EXISTS cover text;
 
 DO $$
 BEGIN
@@ -839,6 +843,7 @@ COMMENT ON COLUMN shots.episode_id IS '所属剧集。';
 COMMENT ON COLUMN shots.sort_index IS '排序序号（用于拖拽排序；episode 内唯一）。';
 COMMENT ON COLUMN shots.shot_no IS '镜头号（可选：展示用/解析用）。';
 COMMENT ON COLUMN shots.description IS '分镜描述（解析生成/手动编辑）。';
+COMMENT ON COLUMN shots.cover IS '封面图片地址（可选；图片 URL）。';
 COMMENT ON COLUMN shots.status IS '制作状态（未开始/制作中/已完成）。';
 COMMENT ON COLUMN shots.scene_setting_id IS '场景设定ID（settings.type=scene，应用侧保证）。';
 COMMENT ON COLUMN shots.created_at IS '创建时间。';

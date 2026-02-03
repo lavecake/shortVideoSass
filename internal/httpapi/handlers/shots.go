@@ -27,7 +27,7 @@ type ShotService interface {
 	GetImageJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
 	GetVideoJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error
-	AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) (service.ShotVideo, error)
+	AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, error)
 }
 
 type ShotHandler struct {
@@ -43,6 +43,7 @@ type ShotDTO struct {
 	SortIndex      int32   `json:"sort_index"`
 	ShotNo         *int32  `json:"shot_no,omitempty"`
 	Description    *string `json:"description,omitempty"`
+	Cover          *string `json:"cover,omitempty"`
 	Status         string  `json:"status"`
 	SceneSettingID *string `json:"scene_setting_id,omitempty"`
 	CreatedAt      string  `json:"created_at"`
@@ -99,6 +100,7 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 			SortIndex:      s.SortIndex,
 			ShotNo:         s.ShotNo,
 			Description:    s.Description,
+			Cover:          s.Cover,
 			Status:         s.Status,
 			SceneSettingID: s.SceneSettingID,
 			CreatedAt:      s.CreatedAt.Format(time.RFC3339),
@@ -174,6 +176,7 @@ type ShotDetailShotDTO struct {
 	SortIndex      int32   `json:"sort_index"`
 	ShotNo         *int32  `json:"shot_no,omitempty"`
 	Description    *string `json:"description,omitempty"`
+	Cover          *string `json:"cover,omitempty"`
 	Status         string  `json:"status"`
 	SceneSettingID *string `json:"scene_setting_id,omitempty"`
 	AdoptedVideoID *string `json:"adopted_video_id,omitempty"`
@@ -272,6 +275,7 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 			SortIndex:      item.Shot.SortIndex,
 			ShotNo:         item.Shot.ShotNo,
 			Description:    item.Shot.Description,
+			Cover:          item.Shot.Cover,
 			Status:         item.Shot.Status,
 			SceneSettingID: item.Shot.SceneSettingID,
 			AdoptedVideoID: item.Shot.AdoptedVideoID,
@@ -368,6 +372,7 @@ func (h *ShotHandler) Insert(w http.ResponseWriter, r *http.Request) {
 		SortIndex:      item.SortIndex,
 		ShotNo:         item.ShotNo,
 		Description:    item.Description,
+		Cover:          item.Cover,
 		Status:         item.Status,
 		SceneSettingID: item.SceneSettingID,
 		CreatedAt:      item.CreatedAt.Format(time.RFC3339),
@@ -950,6 +955,7 @@ func (h *ShotHandler) GetVideoJob(w http.ResponseWriter, r *http.Request) {
 type AdoptShotVideoRequest struct {
 	ShotVideoID string `json:"shot_video_id"`
 	VideoID     string `json:"video_id"`
+	Cover       *string `json:"cover,omitempty"`
 }
 
 func (h *ShotHandler) AdoptVideo(w http.ResponseWriter, r *http.Request) {
@@ -983,7 +989,13 @@ func (h *ShotHandler) AdoptVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	video, err := h.svc.AdoptVideo(r.Context(), userID, projectID, shotID, shotVideoID)
+	var cover *string
+	if req.Cover != nil {
+		c := strings.TrimSpace(*req.Cover)
+		cover = &c
+	}
+
+	video, err := h.svc.AdoptVideo(r.Context(), userID, projectID, shotID, shotVideoID, cover)
 	if err != nil {
 		switch err.Error() {
 		case "project not found", "shot not found", "shot video not found":

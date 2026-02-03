@@ -13,6 +13,7 @@ type Shot struct {
 	SortIndex      int32
 	ShotNo         *int32
 	Description    *string
+	Cover          *string
 	Status         string
 	SceneSettingID *string
 	CreatedAt      time.Time
@@ -33,7 +34,7 @@ type ShotRepo interface {
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
-	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (ShotVideo, bool, bool, bool, error)
+	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (ShotVideo, bool, bool, bool, error)
 	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, sceneSettingID *string) (Shot, error)
 	DeleteByEpisodeID(ctx context.Context, episodeID string) error
 }
@@ -59,6 +60,7 @@ type ShotDetailShot struct {
 	SortIndex      int32
 	ShotNo         *int32
 	Description    *string
+	Cover          *string
 	Status         string
 	SceneSettingID *string
 	AdoptedVideoID *string
@@ -670,7 +672,7 @@ func (s *ShotService) DeleteImage(ctx context.Context, userID string, projectID 
 	return nil
 }
 
-func (s *ShotService) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) (ShotVideo, error) {
+func (s *ShotService) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (ShotVideo, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return ShotVideo{}, errors.New("project_id is required")
@@ -684,7 +686,12 @@ func (s *ShotService) AdoptVideo(ctx context.Context, userID string, projectID s
 		return ShotVideo{}, errors.New("shot_video_id is required")
 	}
 
-	video, projectOK, shotOK, videoOK, err := s.repo.AdoptVideo(ctx, userID, projectID, shotID, shotVideoID)
+	if cover != nil {
+		c := strings.TrimSpace(*cover)
+		cover = &c
+	}
+
+	video, projectOK, shotOK, videoOK, err := s.repo.AdoptVideo(ctx, userID, projectID, shotID, shotVideoID, cover)
 	if err != nil {
 		return ShotVideo{}, err
 	}

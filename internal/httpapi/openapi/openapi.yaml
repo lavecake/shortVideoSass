@@ -2366,6 +2366,10 @@ components:
         description:
           type: string
           nullable: true
+        cover:
+          type: string
+          nullable: true
+          description: Optional cover image URL for this shot.
         status:
           type: string
           description: Shot status enum string.
@@ -2424,6 +2428,10 @@ components:
         description:
           type: string
           nullable: true
+        cover:
+          type: string
+          nullable: true
+          description: Optional cover image URL for this shot.
         status:
           type: string
           description: Shot status enum string.
@@ -2915,6 +2923,10 @@ components:
         video_id:
           type: string
           description: Alias of shot_video_id.
+        cover:
+          type: string
+          nullable: true
+          description: Optional cover image URL to store on the shot (shots.cover). Empty string clears.
     SettingImage:
       type: object
       required: [id, asset_id, source, is_selected, created_at]

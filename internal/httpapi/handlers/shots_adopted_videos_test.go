@@ -59,7 +59,7 @@ func (s *shotServiceStub) GetVideoJob(ctx context.Context, userID string, projec
 func (s *shotServiceStub) DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error {
 	panic("not implemented")
 }
-func (s *shotServiceStub) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) (service.ShotVideo, error) {
+func (s *shotServiceStub) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, error) {
 	panic("not implemented")
 }
 

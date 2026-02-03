@@ -63,6 +63,7 @@ SELECT
   s.sort_index,
   s.shot_no,
   s.description,
+  s.cover,
   s.status::text,
   s.scene_setting_id::text,
   s.created_at,
@@ -98,6 +99,7 @@ ORDER BY s.sort_index ASC, s.created_at ASC
 			&s.SortIndex,
 			&s.ShotNo,
 			&s.Description,
+			&s.Cover,
 			&s.Status,
 			&s.SceneSettingID,
 			&createdAt,
@@ -322,6 +324,7 @@ SELECT
   s.sort_index,
   s.shot_no,
   s.description,
+  s.cover,
   s.status::text,
   s.scene_setting_id::text,
   s.adopted_video_id::text,
@@ -339,6 +342,7 @@ WHERE s.id = $1::uuid
 		&shot.SortIndex,
 		&shot.ShotNo,
 		&shot.Description,
+		&shot.Cover,
 		&shot.Status,
 		&shot.SceneSettingID,
 		&shot.AdoptedVideoID,
@@ -1162,7 +1166,7 @@ WHERE s.id = $1::uuid
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
 VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
-RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::text, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, scene_setting_id::text, created_at, updated_at
 `
 	var out service.Shot
 	var createdAt, updatedAt time.Time
@@ -1171,6 +1175,7 @@ RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::
 		&out.SortIndex,
 		&out.ShotNo,
 		&out.Description,
+		&out.Cover,
 		&out.Status,
 		&out.SceneSettingID,
 		&createdAt,
@@ -1246,7 +1251,7 @@ RETURNING 1
 	return true, true, true, nil
 }
 
-func (r *ShotRepo) AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (service.ShotVideo, bool, bool, bool, error) {
+func (r *ShotRepo) AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -1323,11 +1328,15 @@ WHERE sv.id = $1::uuid
 	const qUpdate = `
 UPDATE shots
 SET adopted_video_id = $1::uuid,
+    cover = CASE
+      WHEN $3::text IS NULL THEN cover
+      ELSE nullif($3::text, '')
+    END,
     updated_at = now()
 WHERE id = $2::uuid
 RETURNING 1
 `
-	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID).Scan(&ok); err != nil {
+	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID, cover).Scan(&ok); err != nil {
 		return service.ShotVideo{}, true, true, false, err
 	}
 
@@ -1752,7 +1761,7 @@ func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, scene_setting_id)
 VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::uuid)
-RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::text, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, scene_setting_id::text, created_at, updated_at
 `
 	var s service.Shot
 	var createdAt, updatedAt time.Time
@@ -1761,6 +1770,7 @@ RETURNING id::text, sort_index, shot_no, description, status, scene_setting_id::
 		&s.SortIndex,
 		&s.ShotNo,
 		&s.Description,
+		&s.Cover,
 		&s.Status,
 		&s.SceneSettingID,
 		&createdAt,
