@@ -392,6 +392,14 @@ ORDER BY si.setting_id ASC, si.created_at DESC
 }
 
 func (r *SettingRepo) SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (service.SettingImage, bool, bool, bool, error) {
+	imgs, projectOK, settingOK, imagesOK, err := r.SelectImages(ctx, requesterUserID, projectID, settingID, []string{settingImageID})
+	if err != nil || !projectOK || !settingOK || !imagesOK {
+		return service.SettingImage{}, projectOK, settingOK, imagesOK, err
+	}
+	return imgs[0], true, true, true, nil
+}
+
+func (r *SettingRepo) SelectImages(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -410,9 +418,9 @@ WHERE p.id = $2
 	var ok int
 	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return service.SettingImage{}, false, false, false, nil
+			return nil, false, false, false, nil
 		}
-		return service.SettingImage{}, false, false, false, err
+		return nil, false, false, false, err
 	}
 
 	const qSettingOK = `
@@ -424,20 +432,53 @@ WHERE s.id = $1::uuid
 `
 	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return service.SettingImage{}, true, false, false, nil
+			return nil, true, false, false, nil
 		}
-		return service.SettingImage{}, true, false, false, err
+		return nil, true, false, false, err
 	}
 
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return service.SettingImage{}, true, true, false, err
+		return nil, true, true, false, err
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
 
-	const qImage = `
+	const qCountImages = `
+SELECT COUNT(1)
+FROM setting_images si
+WHERE si.setting_id = $1::uuid
+  AND si.id::text = ANY($2::text[])
+`
+	var foundCount int
+	if err := tx.QueryRow(ctx, qCountImages, settingID, settingImageIDs).Scan(&foundCount); err != nil {
+		return nil, true, true, false, err
+	}
+	if foundCount != len(settingImageIDs) {
+		return nil, true, true, false, nil
+	}
+
+	const qClear = `
+UPDATE setting_images
+SET is_selected = false
+WHERE setting_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qClear, settingID); err != nil {
+		return nil, true, true, true, err
+	}
+
+	const qSelect = `
+UPDATE setting_images
+SET is_selected = true
+WHERE setting_id = $1::uuid
+  AND id::text = ANY($2::text[])
+`
+	if _, err := tx.Exec(ctx, qSelect, settingID, settingImageIDs); err != nil {
+		return nil, true, true, true, err
+	}
+
+	const qImages = `
 SELECT
   si.id::text,
   si.asset_id::text,
@@ -447,52 +488,42 @@ SELECT
   si.created_at
 FROM setting_images si
 JOIN assets a ON a.id = si.asset_id
-WHERE si.id = $1::uuid
-  AND si.setting_id = $2::uuid
+WHERE si.setting_id = $1::uuid
+  AND si.id::text = ANY($2::text[])
+ORDER BY si.created_at DESC, si.id ASC
 `
-	var img service.SettingImage
-	var createdAt time.Time
-	if err := tx.QueryRow(ctx, qImage, settingImageID, settingID).Scan(
-		&img.ID,
-		&img.AssetID,
-		&img.URL,
-		&img.Source,
-		&img.IsSelected,
-		&createdAt,
-	); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return service.SettingImage{}, true, true, false, nil
+	rows, err := tx.Query(ctx, qImages, settingID, settingImageIDs)
+	if err != nil {
+		return nil, true, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.SettingImage, 0, len(settingImageIDs))
+	for rows.Next() {
+		var img service.SettingImage
+		var createdAt time.Time
+		if err := rows.Scan(
+			&img.ID,
+			&img.AssetID,
+			&img.URL,
+			&img.Source,
+			&img.IsSelected,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, true, err
 		}
-		return service.SettingImage{}, true, true, false, err
+		img.CreatedAt = createdAt
+		out = append(out, img)
 	}
-	img.CreatedAt = createdAt
-
-	const qClear = `
-UPDATE setting_images
-SET is_selected = false
-WHERE setting_id = $1::uuid
-`
-	if _, err := tx.Exec(ctx, qClear, settingID); err != nil {
-		return service.SettingImage{}, true, true, true, err
+	if err := rows.Err(); err != nil {
+		return nil, true, true, true, err
 	}
-
-	const qSelect = `
-UPDATE setting_images
-SET is_selected = true
-WHERE id = $1::uuid
-  AND setting_id = $2::uuid
-`
-	if _, err := tx.Exec(ctx, qSelect, settingImageID, settingID); err != nil {
-		return service.SettingImage{}, true, true, true, err
-	}
-
-	img.IsSelected = true
 
 	if err := tx.Commit(ctx); err != nil {
-		return service.SettingImage{}, true, true, true, err
+		return nil, true, true, true, err
 	}
 
-	return img, true, true, true, nil
+	return out, true, true, true, nil
 }
 
 func (r *SettingRepo) ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, bool, bool, error) {

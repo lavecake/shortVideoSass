@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -13,7 +14,8 @@ import (
 )
 
 type settingServiceStub struct {
-	listFn func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	listFn        func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	selectImagesFn func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
 }
 
 func (s *settingServiceStub) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
@@ -45,6 +47,13 @@ func (s *settingServiceStub) Update(ctx context.Context, userID string, projectI
 
 func (s *settingServiceStub) SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error) {
 	panic("not implemented")
+}
+
+func (s *settingServiceStub) SelectImages(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error) {
+	if s.selectImagesFn == nil {
+		return nil, nil
+	}
+	return s.selectImagesFn(ctx, userID, projectID, settingID, settingImageIDs)
 }
 
 func (s *settingServiceStub) Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error {
@@ -108,6 +117,84 @@ func TestListCharacters_ImagesQueryFlags(t *testing.T) {
 			}
 			if env.Code != response.CodeSuccess {
 				t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+			}
+		})
+	}
+}
+
+func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
+	tests := []struct {
+		name string
+		body any
+		want []string
+	}{
+		{
+			name: "legacy_single_setting_image_id",
+			body: map[string]any{"setting_image_id": "img1"},
+			want: []string{"img1"},
+		},
+		{
+			name: "multiple_setting_image_ids",
+			body: map[string]any{"setting_image_ids": []string{"img1", "img2"}},
+			want: []string{"img1", "img2"},
+		},
+		{
+			name: "multiple_image_ids_alias",
+			body: map[string]any{"image_ids": []string{"img1", "img2"}},
+			want: []string{"img1", "img2"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			svc := &settingServiceStub{
+				selectImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error) {
+					called = true
+					if userID != "u1" || projectID != "p1" || settingID != "s1" {
+						t.Fatalf("unexpected ids userID=%q projectID=%q settingID=%q", userID, projectID, settingID)
+					}
+					if len(settingImageIDs) != len(tt.want) {
+						t.Fatalf("settingImageIDs len=%d, want %d", len(settingImageIDs), len(tt.want))
+					}
+					for i := range tt.want {
+						if settingImageIDs[i] != tt.want[i] {
+							t.Fatalf("settingImageIDs[%d]=%q, want %q", i, settingImageIDs[i], tt.want[i])
+						}
+					}
+					return []service.SettingImage{
+						{ID: "img1", AssetID: "a1", Source: "generated", IsSelected: true},
+						{ID: "img2", AssetID: "a2", Source: "generated", IsSelected: true},
+					}[:len(tt.want)], nil
+				},
+			}
+			h := NewSettingHandler(svc)
+
+			raw, _ := json.Marshal(tt.body)
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/projects/p1/settings/s1/selected-image", bytes.NewReader(raw))
+			req.SetPathValue("projectId", "p1")
+			req.SetPathValue("settingId", "s1")
+			req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+			rr := httptest.NewRecorder()
+			h.PutSelectedImage(rr, req)
+
+			if !called {
+				t.Fatalf("service SelectImages not called")
+			}
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+			}
+
+			var env response.Envelope[[]SettingImageDTO]
+			if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if env.Code != response.CodeSuccess {
+				t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+			}
+			if len(env.Data) != len(tt.want) {
+				t.Fatalf("data len=%d, want %d", len(env.Data), len(tt.want))
 			}
 		})
 	}

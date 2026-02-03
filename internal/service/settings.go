@@ -58,6 +58,7 @@ type SettingRepo interface {
 	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
 	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, bool, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
+	SelectImages(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageIDs []string) ([]SettingImage, bool, bool, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
 }
@@ -388,33 +389,52 @@ func (s *SettingService) Update(ctx context.Context, userID string, projectID st
 }
 
 func (s *SettingService) SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (SettingImage, error) {
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return SettingImage{}, errors.New("project_id is required")
-	}
-	settingID = strings.TrimSpace(settingID)
-	if settingID == "" {
-		return SettingImage{}, errors.New("setting_id is required")
-	}
-	settingImageID = strings.TrimSpace(settingImageID)
-	if settingImageID == "" {
-		return SettingImage{}, errors.New("setting_image_id is required")
-	}
-
-	img, projectOK, settingOK, imageOK, err := s.repo.SelectImage(ctx, userID, projectID, settingID, settingImageID)
+	imgs, err := s.SelectImages(ctx, userID, projectID, settingID, []string{settingImageID})
 	if err != nil {
 		return SettingImage{}, err
 	}
+	return imgs[0], nil
+}
+
+func (s *SettingService) SelectImages(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]SettingImage, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return nil, errors.New("setting_id is required")
+	}
+	if len(settingImageIDs) == 0 {
+		return nil, errors.New("setting_image_ids are required")
+	}
+
+	seen := make(map[string]struct{}, len(settingImageIDs))
+	for i := range settingImageIDs {
+		settingImageIDs[i] = strings.TrimSpace(settingImageIDs[i])
+		if settingImageIDs[i] == "" {
+			return nil, errors.New("invalid setting_image_ids")
+		}
+		if _, ok := seen[settingImageIDs[i]]; ok {
+			return nil, errors.New("duplicate setting_image_id")
+		}
+		seen[settingImageIDs[i]] = struct{}{}
+	}
+
+	imgs, projectOK, settingOK, imageOK, err := s.repo.SelectImages(ctx, userID, projectID, settingID, settingImageIDs)
+	if err != nil {
+		return nil, err
+	}
 	if !projectOK {
-		return SettingImage{}, errors.New("project not found")
+		return nil, errors.New("project not found")
 	}
 	if !settingOK {
-		return SettingImage{}, errors.New("setting not found")
+		return nil, errors.New("setting not found")
 	}
 	if !imageOK {
-		return SettingImage{}, errors.New("setting image not found")
+		return nil, errors.New("setting image not found")
 	}
-	return img, nil
+	return imgs, nil
 }
 
 func (s *SettingService) Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error {

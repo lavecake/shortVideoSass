@@ -21,6 +21,7 @@ type SettingService interface {
 	AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error)
 	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
+	SelectImages(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
 	Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error
 }
 
@@ -400,9 +401,11 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 	response.OK(w, out)
 }
 
-type SelectSettingImageRequest struct {
-	SettingImageID string `json:"setting_image_id"`
-	ImageID        string `json:"image_id"`
+type SelectSettingImagesRequest struct {
+	SettingImageID  string   `json:"setting_image_id,omitempty"`
+	SettingImageIDs []string `json:"setting_image_ids,omitempty"`
+	ImageID         string   `json:"image_id,omitempty"`
+	ImageIDs        []string `json:"image_ids,omitempty"`
 }
 
 type AttachSettingImageRequest struct {
@@ -567,28 +570,40 @@ func (h *SettingHandler) PutSelectedImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var req SelectSettingImageRequest
+	var req SelectSettingImagesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
 
-	settingImageID := req.SettingImageID
-	if settingImageID == "" {
-		settingImageID = req.ImageID
+	settingImageIDs := make([]string, 0, len(req.SettingImageIDs)+len(req.ImageIDs)+1)
+	for _, id := range req.SettingImageIDs {
+		settingImageIDs = append(settingImageIDs, id)
 	}
-	if settingImageID == "" {
-		response.Err(w, http.StatusBadRequest, "bad_request", "setting_image_id is required")
+	for _, id := range req.ImageIDs {
+		settingImageIDs = append(settingImageIDs, id)
+	}
+
+	if len(settingImageIDs) == 0 {
+		if req.SettingImageID != "" {
+			settingImageIDs = append(settingImageIDs, req.SettingImageID)
+		} else if req.ImageID != "" {
+			settingImageIDs = append(settingImageIDs, req.ImageID)
+		}
+	}
+
+	if len(settingImageIDs) == 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "setting_image_id(s) is required")
 		return
 	}
 
-	img, err := h.svc.SelectImage(r.Context(), userID, projectID, settingID, settingImageID)
+	imgs, err := h.svc.SelectImages(r.Context(), userID, projectID, settingID, settingImageIDs)
 	if err != nil {
 		switch err.Error() {
 		case "project not found", "setting not found", "setting image not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
-		case "project_id is required", "setting_id is required", "setting_image_id is required":
+		case "project_id is required", "setting_id is required", "setting_image_id is required", "setting_image_ids are required", "invalid setting_image_ids", "duplicate setting_image_id":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		default:
@@ -597,13 +612,16 @@ func (h *SettingHandler) PutSelectedImage(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	out := SettingImageDTO{
-		ID:         img.ID,
-		AssetID:    img.AssetID,
-		URL:        img.URL,
-		Source:     img.Source,
-		IsSelected: img.IsSelected,
-		CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+	out := make([]SettingImageDTO, 0, len(imgs))
+	for _, img := range imgs {
+		out = append(out, SettingImageDTO{
+			ID:         img.ID,
+			AssetID:    img.AssetID,
+			URL:        img.URL,
+			Source:     img.Source,
+			IsSelected: img.IsSelected,
+			CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+		})
 	}
 	response.OK(w, out)
 }

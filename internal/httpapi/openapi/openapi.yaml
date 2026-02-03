@@ -1026,7 +1026,7 @@ paths:
       - $ref: "#/components/parameters/SettingId"
     put:
       tags: [Projects]
-      summary: Select setting image
+      summary: Select setting image(s)
       security:
         - bearerAuth: []
       requestBody:
@@ -1034,7 +1034,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SelectSettingImageRequest"
+              $ref: "#/components/schemas/SelectSettingImagesRequest"
       responses:
         "200":
           description: OK
@@ -1042,7 +1042,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EnvelopeSettingImage"
+                  - $ref: "#/components/schemas/EnvelopeSettingImages"
                   - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/settings/{settingId}/images:
@@ -2987,12 +2987,32 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SettingImage"
-    SelectSettingImageRequest:
-      type: object
-      required: [setting_image_id]
-      properties:
-        setting_image_id:
-          type: string
+    SelectSettingImagesRequest:
+      description: Select one or more images for a setting. When using the array form, the selected set is replaced with the provided IDs.
+      oneOf:
+        - type: object
+          required: [setting_image_id]
+          properties:
+            setting_image_id:
+              type: string
+              description: Setting image UUID.
+            image_id:
+              type: string
+              description: Alias of setting_image_id.
+        - type: object
+          required: [setting_image_ids]
+          properties:
+            setting_image_ids:
+              type: array
+              minItems: 1
+              items:
+                type: string
+              description: Setting image UUIDs.
+            image_ids:
+              type: array
+              items:
+                type: string
+              description: Alias of setting_image_ids.
     AttachSettingImageRequest:
       type: object
       required: [asset_id]
