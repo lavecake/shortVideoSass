@@ -22,7 +22,6 @@ type PolishSimpleRequest struct {
 
 type PolishStoryboardRequest struct {
 	SceneDescription string `json:"scene_description"`
-	CharacterAnchor  string `json:"character_anchor"`
 }
 
 type PolishVideoRequest struct {
@@ -84,7 +83,7 @@ func (h *PolishingHandler) PolishStoryboard(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	res, err := h.svc.PolishStoryboardFrames(r.Context(), req.SceneDescription, req.CharacterAnchor)
+	res, err := h.svc.PolishStoryboard(r.Context(), req.SceneDescription)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
