@@ -784,7 +784,7 @@ paths:
     get:
       tags: [Projects]
       summary: Get setting generation job
-      description: Gets a setting image generation job by job id.
+      description: Gets setting image generation jobs by job id. Always returns an array; pass multiple job ids as a comma-separated list (e.g. `id1,id2`) to fetch multiple jobs.
       security:
         - bearerAuth: []
       responses:
@@ -794,7 +794,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EnvelopeSettingGenerationJob"
+                  - $ref: "#/components/schemas/EnvelopeSettingGenerationJobs"
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -1327,6 +1327,7 @@ paths:
     get:
       tags: [Shots]
       summary: Get shot image generation job
+      description: Gets shot image generation jobs by job id. Always returns an array; pass multiple job ids as a comma-separated list (e.g. `id1,id2`) to fetch multiple jobs.
       security:
         - bearerAuth: []
       responses:
@@ -1336,7 +1337,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EnvelopeShotImageJob"
+                  - $ref: "#/components/schemas/EnvelopeShotImageJobs"
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -1431,6 +1432,7 @@ paths:
     get:
       tags: [Shots]
       summary: Get shot video generation job
+      description: Gets shot video generation jobs by job id. Always returns an array; pass multiple job ids as a comma-separated list (e.g. `id1,id2`) to fetch multiple jobs.
       security:
         - bearerAuth: []
       responses:
@@ -1440,7 +1442,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EnvelopeShotVideoJob"
+                  - $ref: "#/components/schemas/EnvelopeShotVideoJobs"
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -1540,7 +1542,8 @@ components:
       required: true
       schema:
         type: string
-      description: Job UUID
+        example: 3fa85f64-5717-4562-b3fc-2c963f66afa6,3fa85f64-5717-4562-b3fc-2c963f66afa7
+      description: Job UUID (or comma-separated list of job UUIDs for batch query)
     SettingId:
       name: settingId
       in: path
@@ -2560,6 +2563,14 @@ components:
         created_at:
           type: string
           format: date-time
+        self_url:
+          type: string
+          description: Relative URL to query this job.
+          example: /api/v1/projects/{projectId}/shots/{shotId}/image-jobs/{jobId}
+        images_url:
+          type: string
+          description: Relative URL to list shot images (job outputs appear in this list).
+          example: /api/v1/projects/{projectId}/shots/{shotId}/images
 
     EnvelopeShotImageJob:
       type: object
@@ -2573,6 +2584,21 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/ShotImageJob"
+
+    EnvelopeShotImageJobs:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotImageJob"
 
     CreateShotVideoJobRequest:
       type: object
@@ -2630,6 +2656,14 @@ components:
         created_at:
           type: string
           format: date-time
+        self_url:
+          type: string
+          description: Relative URL to query this job.
+          example: /api/v1/projects/{projectId}/shots/{shotId}/video-jobs/{jobId}
+        videos_url:
+          type: string
+          description: Relative URL to list shot videos (job outputs appear in this list).
+          example: /api/v1/projects/{projectId}/shots/{shotId}/videos
 
     ParseScriptItem:
       type: object
@@ -2661,6 +2695,21 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/ShotVideoJob"
+
+    EnvelopeShotVideoJobs:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotVideoJob"
 
     AdoptShotVideoRequest:
       type: object
@@ -2840,6 +2889,14 @@ components:
         created_at:
           type: string
           format: date-time
+        self_url:
+          type: string
+          description: Relative URL to query this job.
+          example: /api/v1/projects/{projectId}/setting-generation-jobs/{jobId}
+        images_url:
+          type: string
+          description: Relative URL to list setting images (job outputs appear in this list).
+          example: /api/v1/projects/{projectId}/settings/{settingId}/images
 
     EnvelopeSettingGenerationJob:
       type: object
@@ -2853,6 +2910,21 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/SettingGenerationJob"
+
+    EnvelopeSettingGenerationJobs:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingGenerationJob"
 
     CreateSettingResponse:
       type: object

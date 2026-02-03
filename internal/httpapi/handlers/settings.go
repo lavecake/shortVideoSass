@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -63,6 +64,8 @@ type SettingGenerationJobDTO struct {
 	Prompt      string  `json:"prompt"`
 	OutputCount int32   `json:"output_count"`
 	CreatedAt   string  `json:"created_at"`
+	SelfURL     string  `json:"self_url"`
+	ImagesURL   string  `json:"images_url"`
 }
 
 func (h *SettingHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -338,36 +341,57 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
 		return
 	}
-	jobID := r.PathValue("jobId")
-	if jobID == "" {
+	rawJobID := r.PathValue("jobId")
+	if rawJobID == "" {
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 		return
 	}
 
-	job, err := h.svc.GetGenerationJob(r.Context(), userID, projectID, jobID)
+	jobIDs, err := parseCommaSeparatedPathIDs(rawJobID, 50)
 	if err != nil {
-		switch err.Error() {
-		case "project not found", "setting generation job not found":
-			response.Err(w, http.StatusNotFound, "not_found", err.Error())
-			return
-		case "project_id is required", "job_id is required", "invalid job_id":
-			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		default:
-			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		if err.Error() == "missing id" {
+			response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 			return
 		}
+		if strings.HasPrefix(err.Error(), "too many ids") {
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid job_id")
+		return
 	}
 
-	response.OK(w, SettingGenerationJobDTO{
-		ID:          job.ID,
-		SettingID:   job.SettingID,
-		Status:      job.Status,
-		ModelID:     job.ModelID,
-		Prompt:      job.Prompt,
-		OutputCount: job.OutputCount,
-		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-	})
+	out := make([]SettingGenerationJobDTO, 0, len(jobIDs))
+	for _, jobID := range jobIDs {
+		job, err := h.svc.GetGenerationJob(r.Context(), userID, projectID, jobID)
+		if err != nil {
+			switch err.Error() {
+			case "project not found", "setting generation job not found":
+				response.Err(w, http.StatusNotFound, "not_found", err.Error())
+				return
+			case "project_id is required", "job_id is required", "invalid job_id":
+				response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			default:
+				response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+				return
+			}
+		}
+
+		out = append(out, SettingGenerationJobDTO{
+			ID:          job.ID,
+			SettingID:   job.SettingID,
+			Status:      job.Status,
+			ModelID:     job.ModelID,
+			Prompt:      job.Prompt,
+			OutputCount: job.OutputCount,
+			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
+			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+			ImagesURL:   fmt.Sprintf("/api/v1/projects/%s/settings/%s/images", projectID, job.SettingID),
+		})
+	}
+
+	response.OK(w, out)
 }
 
 type SelectSettingImageRequest struct {
@@ -376,10 +400,10 @@ type SelectSettingImageRequest struct {
 }
 
 type AttachSettingImageRequest struct {
-	AssetID   string  `json:"asset_id"`
-	URL       string  `json:"url"`
-	ImageURL  string  `json:"image_url"`
-	Source    *string `json:"source,omitempty"`
+	AssetID  string  `json:"asset_id"`
+	URL      string  `json:"url"`
+	ImageURL string  `json:"image_url"`
+	Source   *string `json:"source,omitempty"`
 }
 
 func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {

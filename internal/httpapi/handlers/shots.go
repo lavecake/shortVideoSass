@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"inspoflow/internal/httpapi/middleware"
@@ -460,6 +462,8 @@ type ShotImageJobDTO struct {
 	PromptPolished *string `json:"prompt_polished,omitempty"`
 	OutputCount    int32   `json:"output_count"`
 	CreatedAt      string  `json:"created_at"`
+	SelfURL        string  `json:"self_url"`
+	ImagesURL      string  `json:"images_url"`
 }
 
 func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
@@ -541,36 +545,59 @@ func (h *ShotHandler) GetImageJob(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
 		return
 	}
-	jobID := r.PathValue("jobId")
-	if jobID == "" {
+	rawJobID := r.PathValue("jobId")
+	if rawJobID == "" {
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 		return
 	}
 
-	job, err := h.svc.GetImageJob(r.Context(), userID, projectID, shotID, jobID)
+	// Allow passing multiple job ids via comma-separated path segment:
+	// GET /.../image-jobs/{jobId} where {jobId} = "id1,id2,id3".
+	jobIDs, err := parseCommaSeparatedPathIDs(rawJobID, 50)
 	if err != nil {
-		switch err.Error() {
-		case "project not found", "shot not found", "shot image job not found":
-			response.Err(w, http.StatusNotFound, "not_found", err.Error())
-			return
-		case "project_id is required", "shot_id is required", "job_id is required", "invalid project_id", "invalid shot_id", "invalid job_id":
-			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		default:
-			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		if err.Error() == "missing id" {
+			response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 			return
 		}
+		if strings.HasPrefix(err.Error(), "too many ids") {
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid job_id")
+		return
 	}
 
-	response.OK(w, ShotImageJobDTO{
-		ID:             job.ID,
-		Status:         job.Status,
-		ModelID:        job.ModelID,
-		PromptOriginal: job.PromptOriginal,
-		PromptPolished: job.PromptPolished,
-		OutputCount:    job.OutputCount,
-		CreatedAt:      job.CreatedAt.Format(time.RFC3339),
-	})
+	out := make([]ShotImageJobDTO, 0, len(jobIDs))
+	for _, jobID := range jobIDs {
+		job, err := h.svc.GetImageJob(r.Context(), userID, projectID, shotID, jobID)
+		if err != nil {
+			switch err.Error() {
+			case "project not found", "shot not found", "shot image job not found":
+				response.Err(w, http.StatusNotFound, "not_found", err.Error())
+				return
+			case "project_id is required", "shot_id is required", "job_id is required", "invalid project_id", "invalid shot_id", "invalid job_id":
+				response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			default:
+				response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+				return
+			}
+		}
+
+		out = append(out, ShotImageJobDTO{
+			ID:             job.ID,
+			Status:         job.Status,
+			ModelID:        job.ModelID,
+			PromptOriginal: job.PromptOriginal,
+			PromptPolished: job.PromptPolished,
+			OutputCount:    job.OutputCount,
+			CreatedAt:      job.CreatedAt.Format(time.RFC3339),
+			SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
+			ImagesURL:      fmt.Sprintf("/api/v1/projects/%s/shots/%s/images", projectID, shotID),
+		})
+	}
+
+	response.OK(w, out)
 }
 
 type ShotImageDTO struct {
@@ -701,6 +728,8 @@ type ShotVideoJobDTO struct {
 	FirstFrameImageID *string `json:"first_frame_image_id,omitempty"`
 	LastFrameImageID  *string `json:"last_frame_image_id,omitempty"`
 	CreatedAt         string  `json:"created_at"`
+	SelfURL           string  `json:"self_url"`
+	VideosURL         string  `json:"videos_url"`
 }
 
 func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
@@ -789,37 +818,60 @@ func (h *ShotHandler) GetVideoJob(w http.ResponseWriter, r *http.Request) {
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
 		return
 	}
-	jobID := r.PathValue("jobId")
-	if jobID == "" {
+	rawJobID := r.PathValue("jobId")
+	if rawJobID == "" {
 		response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 		return
 	}
 
-	job, err := h.svc.GetVideoJob(r.Context(), userID, projectID, shotID, jobID)
+	// Allow passing multiple job ids via comma-separated path segment:
+	// GET /.../video-jobs/{jobId} where {jobId} = "id1,id2,id3".
+	jobIDs, err := parseCommaSeparatedPathIDs(rawJobID, 50)
 	if err != nil {
-		switch err.Error() {
-		case "project not found", "shot not found", "shot video job not found":
-			response.Err(w, http.StatusNotFound, "not_found", err.Error())
-			return
-		case "project_id is required", "shot_id is required", "job_id is required", "invalid project_id", "invalid shot_id", "invalid job_id":
-			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		default:
-			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		if err.Error() == "missing id" {
+			response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
 			return
 		}
+		if strings.HasPrefix(err.Error(), "too many ids") {
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid job_id")
+		return
 	}
 
-	response.OK(w, ShotVideoJobDTO{
-		ID:                job.ID,
-		Status:            job.Status,
-		Mode:              job.Mode,
-		ModelID:           job.ModelID,
-		DurationSeconds:   job.DurationSeconds,
-		FirstFrameImageID: job.FirstFrameImageID,
-		LastFrameImageID:  job.LastFrameImageID,
-		CreatedAt:         job.CreatedAt.Format(time.RFC3339),
-	})
+	out := make([]ShotVideoJobDTO, 0, len(jobIDs))
+	for _, jobID := range jobIDs {
+		job, err := h.svc.GetVideoJob(r.Context(), userID, projectID, shotID, jobID)
+		if err != nil {
+			switch err.Error() {
+			case "project not found", "shot not found", "shot video job not found":
+				response.Err(w, http.StatusNotFound, "not_found", err.Error())
+				return
+			case "project_id is required", "shot_id is required", "job_id is required", "invalid project_id", "invalid shot_id", "invalid job_id":
+				response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			default:
+				response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+				return
+			}
+		}
+
+		out = append(out, ShotVideoJobDTO{
+			ID:                job.ID,
+			Status:            job.Status,
+			Mode:              job.Mode,
+			ModelID:           job.ModelID,
+			DurationSeconds:   job.DurationSeconds,
+			FirstFrameImageID: job.FirstFrameImageID,
+			LastFrameImageID:  job.LastFrameImageID,
+			CreatedAt:         job.CreatedAt.Format(time.RFC3339),
+			SelfURL:           fmt.Sprintf("/api/v1/projects/%s/shots/%s/video-jobs/%s", projectID, shotID, job.ID),
+			VideosURL:         fmt.Sprintf("/api/v1/projects/%s/shots/%s/videos", projectID, shotID),
+		})
+	}
+
+	response.OK(w, out)
 }
 
 type AdoptShotVideoRequest struct {
