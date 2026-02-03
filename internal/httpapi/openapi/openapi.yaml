@@ -756,7 +756,7 @@ paths:
     post:
       tags: [Projects]
       summary: Create setting
-      description: Creates a setting and queues a setting image generation job (status=`queued`).
+      description: Creates a setting record (no background job is queued).
       security:
         - bearerAuth: []
       requestBody:
@@ -771,7 +771,35 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EnvelopeCreateSettingResponse"
+                $ref: "#/components/schemas/EnvelopeSetting"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/settings/{settingId}/generation-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+    post:
+      tags: [Projects]
+      summary: Create setting generation job
+      description: Queues a setting image generation job (status=`queued`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSettingGenerationJobRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeSettingGenerationJob"
         "200":
           $ref: "#/components/responses/BusinessError"
         "401":
@@ -1108,6 +1136,20 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeSettingImage"
                   - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/settings/{settingId}/images/{imageId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SettingId"
+      - $ref: "#/components/parameters/SettingImageId"
+    delete:
+      tags: [Projects]
+      summary: Delete setting image
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
 
   /api/v1/projects/{projectId}/episodes:
     parameters:
@@ -1708,6 +1750,13 @@ components:
       schema:
         type: string
       description: Setting UUID
+    SettingImageId:
+      name: imageId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Setting image UUID
     EpisodeId:
       name: episodeId
       in: path
@@ -3040,6 +3089,27 @@ components:
         description:
           type: string
           nullable: true
+        generation_prompt:
+          type: string
+          nullable: true
+          description: Setting generation prompt (optional; empty string clears).
+        prompt:
+          type: string
+          nullable: true
+          description: Alias of generation_prompt.
+        preferred_model_id:
+          type: string
+          nullable: true
+          description: Preferred image model id (optional; see GET /api/v1/config).
+        model_id:
+          type: string
+          nullable: true
+          description: Alias of preferred_model_id.
+
+    CreateSettingGenerationJobRequest:
+      type: object
+      required: [prompt, model_id]
+      properties:
         prompt:
           type: string
           description: Prompt for generating setting images.
@@ -3049,6 +3119,9 @@ components:
         model_id:
           type: string
           description: Image model id (see GET /api/v1/config).
+        preferred_model_id:
+          type: string
+          description: Alias of model_id.
         output_count:
           type: integer
           description: Number of outputs to generate (default 1).
@@ -3136,28 +3209,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SettingGenerationJob"
-
-    CreateSettingResponse:
-      type: object
-      required: [setting, job]
-      properties:
-        setting:
-          $ref: "#/components/schemas/Setting"
-        job:
-          $ref: "#/components/schemas/SettingGenerationJob"
-
-    EnvelopeCreateSettingResponse:
-      type: object
-      required: [code, message, data]
-      properties:
-        code:
-          type: integer
-          example: 0
-        message:
-          type: string
-          example: success
-        data:
-          $ref: "#/components/schemas/CreateSettingResponse"
 
     CreateProjectRequest:
       type: object

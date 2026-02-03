@@ -19,6 +19,223 @@ type SettingRepo struct {
 	pool *pgxpool.Pool
 }
 
+func (r *SettingRepo) Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.Setting{}, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, false, nil
+		}
+		return service.Setting{}, false, err
+	}
+
+	if preferredModelID != nil {
+		const qModelOK = `
+SELECT 1
+FROM models m
+WHERE m.id = $1::uuid
+  AND m.is_active = true
+  AND m.type = 'images'::model_type
+`
+		if err := tx.QueryRow(ctx, qModelOK, *preferredModelID).Scan(&ok); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+				return service.Setting{}, true, errors.New("invalid model")
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.Setting{}, true, errors.New("invalid model")
+			}
+			return service.Setting{}, true, err
+		}
+	}
+
+	const qInsertSetting = `
+INSERT INTO settings (project_id, type, name, description, origin, generation_prompt, preferred_model_id)
+VALUES ($1::uuid, $2::setting_type, $3, nullif($4::text, ''), 'manual'::setting_origin, nullif($5::text, ''), $6::uuid)
+ON CONFLICT (project_id, type, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING
+  id::text,
+  type::text,
+  name,
+  description,
+  origin::text,
+  generation_prompt,
+  preferred_model_id::text,
+  created_at,
+  updated_at
+`
+	var s service.Setting
+	var createdAt time.Time
+	var updatedAt time.Time
+
+	var modelIDArg any
+	if preferredModelID != nil {
+		modelIDArg = *preferredModelID
+	} else {
+		modelIDArg = nil
+	}
+	var promptArg any
+	if generationPrompt != nil {
+		promptArg = *generationPrompt
+	} else {
+		promptArg = nil
+	}
+
+	if err := tx.QueryRow(ctx, qInsertSetting, projectID, settingType, name, description, promptArg, modelIDArg).Scan(
+		&s.ID,
+		&s.Type,
+		&s.Name,
+		&s.Description,
+		&s.Origin,
+		&s.GenerationPrompt,
+		&s.PreferredModelID,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, true, errors.New("setting already exists")
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, true, errors.New("invalid model")
+		}
+		return service.Setting{}, true, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.Setting{}, true, err
+	}
+
+	return s, true, nil
+}
+
+func (r *SettingRepo) CreateGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage) (service.SettingGenerationJob, bool, bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.SettingGenerationJob{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, false, false, nil
+		}
+		return service.SettingGenerationJob{}, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := tx.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, false, nil
+		}
+		return service.SettingGenerationJob{}, true, false, err
+	}
+
+	const qModelOK = `
+SELECT 1
+FROM models m
+WHERE m.id = $1::uuid
+  AND m.is_active = true
+  AND m.type = 'images'::model_type
+`
+	if err := tx.QueryRow(ctx, qModelOK, modelID).Scan(&ok); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		return service.SettingGenerationJob{}, true, true, err
+	}
+
+	const qInsert = `
+INSERT INTO setting_generation_jobs (setting_id, requested_by_user_id, model_id, prompt, output_count, params)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, coalesce($6::jsonb, '{}'::jsonb))
+RETURNING
+  id::text,
+  status::text,
+  model_id::text,
+  prompt,
+  output_count,
+  created_at
+`
+	var job service.SettingGenerationJob
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, settingID, requesterUserID, modelID, prompt, outputCount, jsonbParam(params)).Scan(
+		&job.ID,
+		&job.Status,
+		&job.ModelID,
+		&job.Prompt,
+		&job.OutputCount,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		return service.SettingGenerationJob{}, true, true, err
+	}
+	job.SettingID = settingID
+	job.CreatedAt = createdAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.SettingGenerationJob{}, true, true, err
+	}
+
+	return job, true, true, nil
+}
+
 func (r *SettingRepo) CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -625,6 +842,61 @@ ORDER BY si.created_at DESC, si.id ASC
 	}
 
 	return out, true, true, nil
+}
+
+func (r *SettingRepo) DeleteImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (projectOK bool, settingOK bool, imageOK bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM setting_images
+WHERE id = $1::uuid
+  AND setting_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, settingImageID, settingID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
 }
 
 func (r *SettingRepo) AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (service.SettingImage, bool, bool, bool, error) {

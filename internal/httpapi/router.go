@@ -74,11 +74,13 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/scenes/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.DeleteScene)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/items/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.DeleteItem)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/settings", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.Create)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/generation-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.CreateGenerationJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/setting-generation-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.GetGenerationJob)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.Delete)))
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.Patch)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.ListImages)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.PostImage)))
+	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/images/{imageId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.DeleteImage)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/settings/{settingId}/selected-image", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.PutSelectedImage)))
 
 	// - Episodes:             /api/v1/projects/{projectId}/episodes

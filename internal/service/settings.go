@@ -52,13 +52,15 @@ type SettingGenerationJob struct {
 
 type SettingRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]Setting, bool, error)
-	CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (Setting, SettingGenerationJob, bool, error)
+	Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, bool, error)
+	CreateGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage) (SettingGenerationJob, bool, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
 	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
 	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, bool, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	SelectImages(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageIDs []string) ([]SettingImage, bool, bool, bool, error)
+	DeleteImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (projectOK bool, settingOK bool, imageOK bool, err error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, settingID string, expectedType *string) (projectOK bool, settingOK bool, deleted bool, err error)
 	Upsert(ctx context.Context, projectID string, settingType string, name string, description *string, prompt *string) (Setting, error)
 }
@@ -145,22 +147,22 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 	return items, nil
 }
 
-func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (Setting, SettingGenerationJob, error) {
+func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return Setting{}, SettingGenerationJob{}, errors.New("project_id is required")
+		return Setting{}, errors.New("project_id is required")
 	}
 
 	settingType = strings.TrimSpace(settingType)
 	switch settingType {
 	case SettingTypeCharacter, SettingTypeScene, SettingTypeItem:
 	default:
-		return Setting{}, SettingGenerationJob{}, errors.New("invalid setting type")
+		return Setting{}, errors.New("invalid setting type")
 	}
 
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Setting{}, SettingGenerationJob{}, errors.New("name is required")
+		return Setting{}, errors.New("name is required")
 	}
 	if description != nil {
 		d := strings.TrimSpace(*description)
@@ -171,34 +173,30 @@ func (s *SettingService) Create(ctx context.Context, userID string, projectID st
 		}
 	}
 
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
-		return Setting{}, SettingGenerationJob{}, errors.New("prompt is required")
+	if generationPrompt != nil {
+		p := strings.TrimSpace(*generationPrompt)
+		if p == "" {
+			generationPrompt = nil
+		} else {
+			generationPrompt = &p
+		}
 	}
 
-	modelID = strings.TrimSpace(modelID)
-	if modelID == "" {
-		return Setting{}, SettingGenerationJob{}, errors.New("model_id is required")
+	if preferredModelID != nil {
+		m := strings.TrimSpace(*preferredModelID)
+		if m == "" {
+			preferredModelID = nil
+		} else {
+			preferredModelID = &m
+		}
 	}
 
-	oc := int32(1)
-	if outputCount != nil {
-		oc = *outputCount
-	}
-	if oc <= 0 {
-		return Setting{}, SettingGenerationJob{}, errors.New("output_count must be > 0")
-	}
-
-	if len(params) == 0 {
-		params = nil
-	}
-
-	item, job, ok, err := s.repo.CreateWithGenerationJob(ctx, userID, projectID, settingType, name, description, prompt, modelID, oc, params)
+	item, ok, err := s.repo.Create(ctx, userID, projectID, settingType, name, description, generationPrompt, preferredModelID)
 	if err != nil {
-		return Setting{}, SettingGenerationJob{}, err
+		return Setting{}, err
 	}
 	if !ok {
-		return Setting{}, SettingGenerationJob{}, errors.New("project not found")
+		return Setting{}, errors.New("project not found")
 	}
 
 	item.Name = strings.TrimSpace(item.Name)
@@ -219,8 +217,54 @@ func (s *SettingService) Create(ctx context.Context, userID string, projectID st
 		}
 	}
 
+	return item, nil
+}
+
+func (s *SettingService) CreateGenerationJob(ctx context.Context, userID string, projectID string, settingID string, modelID string, prompt string, outputCount *int32, params json.RawMessage) (SettingGenerationJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return SettingGenerationJob{}, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return SettingGenerationJob{}, errors.New("setting_id is required")
+	}
+
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return SettingGenerationJob{}, errors.New("model_id is required")
+	}
+
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return SettingGenerationJob{}, errors.New("prompt is required")
+	}
+
+	oc := int32(1)
+	if outputCount != nil {
+		oc = *outputCount
+	}
+	if oc <= 0 {
+		return SettingGenerationJob{}, errors.New("output_count must be > 0")
+	}
+
+	if len(params) == 0 {
+		params = nil
+	}
+
+	job, projectOK, settingOK, err := s.repo.CreateGenerationJob(ctx, userID, projectID, settingID, modelID, prompt, oc, params)
+	if err != nil {
+		return SettingGenerationJob{}, err
+	}
+	if !projectOK {
+		return SettingGenerationJob{}, errors.New("project not found")
+	}
+	if !settingOK {
+		return SettingGenerationJob{}, errors.New("setting not found")
+	}
+
 	job.Prompt = strings.TrimSpace(job.Prompt)
-	return item, job, nil
+	return job, nil
 }
 
 func (s *SettingService) GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (SettingGenerationJob, error) {
@@ -435,6 +479,36 @@ func (s *SettingService) SelectImages(ctx context.Context, userID string, projec
 		return nil, errors.New("setting image not found")
 	}
 	return imgs, nil
+}
+
+func (s *SettingService) DeleteImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return errors.New("setting_id is required")
+	}
+	settingImageID = strings.TrimSpace(settingImageID)
+	if settingImageID == "" {
+		return errors.New("setting_image_id is required")
+	}
+
+	projectOK, settingOK, imageOK, err := s.repo.DeleteImage(ctx, userID, projectID, settingID, settingImageID)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !settingOK {
+		return errors.New("setting not found")
+	}
+	if !imageOK {
+		return errors.New("setting image not found")
+	}
+	return nil
 }
 
 func (s *SettingService) Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error {

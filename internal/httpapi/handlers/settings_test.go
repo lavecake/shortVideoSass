@@ -14,8 +14,9 @@ import (
 )
 
 type settingServiceStub struct {
-	listFn        func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	listFn         func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
 	selectImagesFn func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
+	deleteImageFn  func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
 }
 
 func (s *settingServiceStub) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
@@ -25,7 +26,11 @@ func (s *settingServiceStub) List(ctx context.Context, userID string, projectID 
 	return s.listFn(ctx, userID, projectID, settingType, name, includeImages, selectedImagesOnly, selectedSettingsOnly, limit, offset)
 }
 
-func (s *settingServiceStub) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, error) {
+func (s *settingServiceStub) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, error) {
+	panic("not implemented")
+}
+
+func (s *settingServiceStub) CreateGenerationJob(ctx context.Context, userID string, projectID string, settingID string, modelID string, prompt string, outputCount *int32, params json.RawMessage) (service.SettingGenerationJob, error) {
 	panic("not implemented")
 }
 
@@ -58,6 +63,13 @@ func (s *settingServiceStub) SelectImages(ctx context.Context, userID string, pr
 
 func (s *settingServiceStub) Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error {
 	panic("not implemented")
+}
+
+func (s *settingServiceStub) DeleteImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error {
+	if s.deleteImageFn == nil {
+		return nil
+	}
+	return s.deleteImageFn(ctx, userID, projectID, settingID, settingImageID)
 }
 
 func TestListCharacters_ImagesQueryFlags(t *testing.T) {
@@ -212,4 +224,79 @@ func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeleteSettingImage(t *testing.T) {
+	t.Run("missing_image_id", func(t *testing.T) {
+		called := false
+		svc := &settingServiceStub{
+			deleteImageFn: func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error {
+				called = true
+				return nil
+			},
+		}
+		h := NewSettingHandler(svc)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/projects/p1/settings/s1/images/", nil)
+		req.SetPathValue("projectId", "p1")
+		req.SetPathValue("settingId", "s1")
+		req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+		rr := httptest.NewRecorder()
+		h.DeleteImage(rr, req)
+
+		if called {
+			t.Fatalf("service DeleteImage should not be called")
+		}
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+		}
+		var env response.Envelope[any]
+		if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if env.Code != response.CodeBusinessError {
+			t.Fatalf("code=%d, want %d (business error)", env.Code, response.CodeBusinessError)
+		}
+	})
+
+	t.Run("ok", func(t *testing.T) {
+		called := false
+		svc := &settingServiceStub{
+			deleteImageFn: func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error {
+				called = true
+				if userID != "u1" || projectID != "p1" || settingID != "s1" || settingImageID != "img1" {
+					t.Fatalf("unexpected ids userID=%q projectID=%q settingID=%q settingImageID=%q", userID, projectID, settingID, settingImageID)
+				}
+				return nil
+			},
+		}
+		h := NewSettingHandler(svc)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/projects/p1/settings/s1/images/img1", nil)
+		req.SetPathValue("projectId", "p1")
+		req.SetPathValue("settingId", "s1")
+		req.SetPathValue("imageId", "img1")
+		req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+		rr := httptest.NewRecorder()
+		h.DeleteImage(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+		}
+		if !called {
+			t.Fatalf("service DeleteImage not called")
+		}
+		var env response.Envelope[map[string]any]
+		if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if env.Code != response.CodeSuccess {
+			t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+		}
+		if ok, _ := env.Data["ok"].(bool); !ok {
+			t.Fatalf("data.ok=%v, want true", env.Data["ok"])
+		}
+	})
 }

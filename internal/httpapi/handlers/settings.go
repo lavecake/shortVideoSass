@@ -15,13 +15,15 @@ import (
 
 type SettingService interface {
 	List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
-	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount *int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, error)
+	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, error)
+	CreateGenerationJob(ctx context.Context, userID string, projectID string, settingID string, modelID string, prompt string, outputCount *int32, params json.RawMessage) (service.SettingGenerationJob, error)
 	GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
 	ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
 	AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error)
 	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
 	SelectImages(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
+	DeleteImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
 	Delete(ctx context.Context, userID string, projectID string, settingID string, expectedType *string) error
 }
 
@@ -189,19 +191,22 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 }
 
 type CreateSettingRequest struct {
-	Type             string          `json:"type"`
-	Name             string          `json:"name"`
-	Description      *string         `json:"description,omitempty"`
-	Prompt           string          `json:"prompt"`
-	GenerationPrompt string          `json:"generation_prompt"`
-	ModelID          string          `json:"model_id"`
-	OutputCount      *int32          `json:"output_count,omitempty"`
-	Params           json.RawMessage `json:"params,omitempty"`
+	Type             string  `json:"type"`
+	Name             string  `json:"name"`
+	Description      *string `json:"description,omitempty"`
+	GenerationPrompt string  `json:"generation_prompt"`
+	Prompt           string  `json:"prompt"`
+	PreferredModelID string  `json:"preferred_model_id"`
+	ModelID          string  `json:"model_id"`
 }
 
-type CreateSettingResponse struct {
-	Setting SettingDTO              `json:"setting"`
-	Job     SettingGenerationJobDTO `json:"job"`
+type CreateSettingGenerationJobRequest struct {
+	ModelID          string          `json:"model_id"`
+	PreferredModelID string          `json:"preferred_model_id"`
+	Prompt           string          `json:"prompt"`
+	GenerationPrompt string          `json:"generation_prompt"`
+	OutputCount      *int32          `json:"output_count,omitempty"`
+	Params           json.RawMessage `json:"params,omitempty"`
 }
 
 type UpdateSettingRequest struct {
@@ -229,24 +234,31 @@ func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prompt := req.GenerationPrompt
-	if prompt == "" {
-		prompt = req.Prompt
+	rawPrompt := strings.TrimSpace(req.GenerationPrompt)
+	if rawPrompt == "" {
+		rawPrompt = strings.TrimSpace(req.Prompt)
 	}
-	modelID := req.ModelID
-
-	params := req.Params
-	if len(params) == 0 {
-		params = nil
+	var generationPrompt *string
+	if rawPrompt != "" {
+		generationPrompt = &rawPrompt
 	}
 
-	item, job, err := h.svc.Create(r.Context(), userID, projectID, req.Type, req.Name, req.Description, prompt, modelID, req.OutputCount, params)
+	rawPreferredModelID := strings.TrimSpace(req.PreferredModelID)
+	if rawPreferredModelID == "" {
+		rawPreferredModelID = strings.TrimSpace(req.ModelID)
+	}
+	var preferredModelID *string
+	if rawPreferredModelID != "" {
+		preferredModelID = &rawPreferredModelID
+	}
+
+	item, err := h.svc.Create(r.Context(), userID, projectID, req.Type, req.Name, req.Description, generationPrompt, preferredModelID)
 	if err != nil {
 		switch err.Error() {
 		case "project not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
-		case "invalid setting type", "name is required", "prompt is required", "model_id is required", "output_count must be > 0", "setting already exists", "invalid model":
+		case "invalid setting type", "name is required", "setting already exists", "invalid model":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		default:
@@ -265,7 +277,63 @@ func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
 	}
-	outJob := SettingGenerationJobDTO{
+	response.Created(w, outSetting)
+}
+
+func (h *SettingHandler) CreateGenerationJob(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	settingID := r.PathValue("settingId")
+	if settingID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing settingId")
+		return
+	}
+
+	var req CreateSettingGenerationJobRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	modelID := strings.TrimSpace(req.PreferredModelID)
+	if modelID == "" {
+		modelID = strings.TrimSpace(req.ModelID)
+	}
+
+	prompt := strings.TrimSpace(req.GenerationPrompt)
+	if prompt == "" {
+		prompt = strings.TrimSpace(req.Prompt)
+	}
+
+	params := req.Params
+	if len(params) == 0 {
+		params = nil
+	}
+
+	job, err := h.svc.CreateGenerationJob(r.Context(), userID, projectID, settingID, modelID, prompt, req.OutputCount, params)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required", "model_id is required", "prompt is required", "output_count must be > 0", "invalid model":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := SettingGenerationJobDTO{
 		ID:          job.ID,
 		SettingID:   job.SettingID,
 		Status:      job.Status,
@@ -273,9 +341,10 @@ func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Prompt:      job.Prompt,
 		OutputCount: job.OutputCount,
 		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
+		SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+		ImagesURL:   fmt.Sprintf("/api/v1/projects/%s/settings/%s/images", projectID, job.SettingID),
 	}
-
-	response.Created(w, CreateSettingResponse{Setting: outSetting, Job: outJob})
+	response.Created(w, out)
 }
 
 func (h *SettingHandler) Patch(w http.ResponseWriter, r *http.Request) {
@@ -548,6 +617,45 @@ func (h *SettingHandler) PostImage(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:  img.CreatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, out)
+}
+
+func (h *SettingHandler) DeleteImage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	settingID := r.PathValue("settingId")
+	if settingID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing settingId")
+		return
+	}
+	settingImageID := r.PathValue("imageId")
+	if settingImageID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing imageId")
+		return
+	}
+
+	if err := h.svc.DeleteImage(r.Context(), userID, projectID, settingID, settingImageID); err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found", "setting image not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required", "setting_image_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
 }
 
 func (h *SettingHandler) PutSelectedImage(w http.ResponseWriter, r *http.Request) {
