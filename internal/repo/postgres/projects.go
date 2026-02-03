@@ -18,6 +18,21 @@ type ProjectRepo struct {
 	pool *pgxpool.Pool
 }
 
+func wrapOutdatedProjectSchemaError(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	// Most common drift: old DB missing new script_status column/type.
+	if pgErr.Code == "42703" && strings.Contains(pgErr.Message, "script_status") {
+		return fmt.Errorf("database schema is outdated (missing projects.script_status); run `bash scripts/migrate-db.sh` (or set AUTO_MIGRATE=1 on startup): %w", err)
+	}
+	if pgErr.Code == "42704" && strings.Contains(pgErr.Message, "project_script_status") {
+		return fmt.Errorf("database schema is outdated (missing type project_script_status); run `bash scripts/migrate-db.sh` (or set AUTO_MIGRATE=1 on startup): %w", err)
+	}
+	return err
+}
+
 func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]service.Project, error) {
 	var sb strings.Builder
 	sb.WriteString(`
@@ -57,7 +72,7 @@ ORDER BY p.updated_at DESC
 
 	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
-		return nil, err
+		return nil, wrapOutdatedProjectSchemaError(err)
 	}
 	defer rows.Close()
 
@@ -66,13 +81,16 @@ ORDER BY p.updated_at DESC
 		var p service.Project
 		var createdAt, updatedAt time.Time
 		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt); err != nil {
-			return nil, err
+			return nil, wrapOutdatedProjectSchemaError(err)
 		}
 		p.CreatedAt = createdAt
 		p.UpdatedAt = updatedAt
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrapOutdatedProjectSchemaError(err)
+	}
+	return out, nil
 }
 
 func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (service.Project, error) {
@@ -111,7 +129,7 @@ RETURNING
 	if err := tx.QueryRow(ctx, q, ownerUserID, name, coverAssetID, aspectRatio, styleCode).Scan(
 		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
 	); err != nil {
-		return service.Project{}, err
+		return service.Project{}, wrapOutdatedProjectSchemaError(err)
 	}
 
 	const qInitTeam = `
@@ -164,7 +182,7 @@ WHERE p.id = $2
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Project{}, false, nil
 		}
-		return service.Project{}, false, err
+		return service.Project{}, false, wrapOutdatedProjectSchemaError(err)
 	}
 	p.CreatedAt = createdAt
 	p.UpdatedAt = updatedAt
@@ -252,7 +270,7 @@ RETURNING
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Project{}, false, nil
 		}
-		return service.Project{}, false, err
+		return service.Project{}, false, wrapOutdatedProjectSchemaError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return service.Project{}, false, err
@@ -283,7 +301,7 @@ WHERE p.id = $2
 `
 	tag, err := r.pool.Exec(ctx, q, ownerUserID, projectID, status)
 	if err != nil {
-		return err
+		return wrapOutdatedProjectSchemaError(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return errors.New("project not found or permission denied")

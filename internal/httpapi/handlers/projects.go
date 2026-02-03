@@ -69,7 +69,9 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		// Expose the underlying error message to make dev/debug easier.
+		// (Non-auth errors still return HTTP 200; clients should rely on `code`.)
+		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	response.OK(w, mapProjects(items))
