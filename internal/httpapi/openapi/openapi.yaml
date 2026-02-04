@@ -3727,17 +3727,22 @@ components:
         description:
           type: string
           example: "A brave female general in silver armor"
+        style_code:
+          type: string
+          description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
+          example: "anime"
 
     PolishStoryboardRequest:
       type: object
-      required: [scene_description, character_anchor]
+      required: [scene_description]
       properties:
         scene_description:
           type: string
           example: "The general looks back"
-        character_anchor:
+        style_code:
           type: string
-          example: "Female General"
+          description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
+          example: "anime"
 
     PolishVideoRequest:
       type: object
@@ -3746,6 +3751,10 @@ components:
         motion_description:
           type: string
           example: "Draws sword towards camera"
+        style_code:
+          type: string
+          description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
+          example: "anime"
 
     AssetResponse:
       type: object

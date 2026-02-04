@@ -18,14 +18,17 @@ func NewPolishingHandler(svc *service.PolishingService) *PolishingHandler {
 
 type PolishSimpleRequest struct {
 	Description string `json:"description"`
+	StyleCode   string `json:"style_code,omitempty"`
 }
 
 type PolishStoryboardRequest struct {
 	SceneDescription string `json:"scene_description"`
+	StyleCode        string `json:"style_code,omitempty"`
 }
 
 type PolishVideoRequest struct {
 	MotionDescription string `json:"motion_description"`
+	StyleCode         string `json:"style_code,omitempty"`
 }
 
 func (h *PolishingHandler) PolishCharacter(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +38,11 @@ func (h *PolishingHandler) PolishCharacter(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	res, err := h.svc.PolishCharacter(r.Context(), req.Description)
+	styleCode := req.StyleCode
+	if styleCode == "" {
+		styleCode = "anime"
+	}
+	res, err := h.svc.PolishCharacter(r.Context(), req.Description, styleCode)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -51,7 +58,11 @@ func (h *PolishingHandler) PolishScene(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.svc.PolishScene(r.Context(), req.Description)
+	styleCode := req.StyleCode
+	if styleCode == "" {
+		styleCode = "anime"
+	}
+	res, err := h.svc.PolishScene(r.Context(), req.Description, styleCode)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -67,7 +78,11 @@ func (h *PolishingHandler) PolishItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.svc.PolishItem(r.Context(), req.Description)
+	styleCode := req.StyleCode
+	if styleCode == "" {
+		styleCode = "anime"
+	}
+	res, err := h.svc.PolishItem(r.Context(), req.Description, styleCode)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -83,7 +98,11 @@ func (h *PolishingHandler) PolishStoryboard(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	res, err := h.svc.PolishStoryboard(r.Context(), req.SceneDescription)
+	styleCode := req.StyleCode
+	if styleCode == "" {
+		styleCode = "anime"
+	}
+	res, err := h.svc.PolishStoryboard(r.Context(), req.SceneDescription, styleCode)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -99,7 +118,11 @@ func (h *PolishingHandler) PolishVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.svc.PolishVideoMotion(r.Context(), req.MotionDescription)
+	styleCode := req.StyleCode
+	if styleCode == "" {
+		styleCode = "anime"
+	}
+	res, err := h.svc.PolishVideoMotion(r.Context(), req.MotionDescription, styleCode)
 	if err != nil {
 		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return

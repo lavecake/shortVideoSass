@@ -404,12 +404,12 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		if resp.Prompts != nil {
 			if p, ok := resp.Prompts.Entities[key]; ok {
 				// Construct a prompt string from asset prompts + identity
-				fullPrompt := p.IdentityPrompt
+				// User Request: generation_prompt field only saves the first data of the asset_prompts list.
 				if len(p.AssetPrompts) > 0 {
-					fullPrompt += "\n" + strings.Join(p.AssetPrompts, "\n")
-				}
-				if fullPrompt != "" {
-					prompt = &fullPrompt
+					first := p.AssetPrompts[0]
+					if first != "" {
+						prompt = &first
+					}
 				}
 			}
 		}

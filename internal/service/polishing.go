@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sashabaranov/go-openai"
@@ -112,7 +113,7 @@ func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent
 // --- 业务方法 ---
 
 // PolishCharacter 1. 角色资产润色
-func (p *PolishingService) PolishCharacter(ctx context.Context, description string) (*AssetResponse, error) {
+func (p *PolishingService) PolishCharacter(ctx context.Context, description string, styleCode string) (*AssetResponse, error) {
 	systemPrompt := `# 角色定位 你是一位顶尖的 AI 漫剧角色设计师。你擅长根据文学剧本，将角色描述转化为构图严谨、视觉纯净的绘画提示词。
 # 核心任务 将“角色原始描述”润色为高质量的中文绘画提示词。严禁生成任何具体的画风词（如“日漫”、“写实”、“赛璐璐”），必须等待指令注入。
 # 视觉规范
@@ -125,13 +126,16 @@ func (p *PolishingService) PolishCharacter(ctx context.Context, description stri
   "asset_prompt": "角色视觉特征描述, 纯白色背景, 全身三视图, 极简画面, 严禁出现任何线稿与辅助线, [项目预选风格]",
   "identity_prompt": "英文简短身份锚点"
 }`
+	if styleCode != "" {
+		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
+	}
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
 }
 
 // PolishScene 2. 场景资产润色
-func (p *PolishingService) PolishScene(ctx context.Context, description string) (*AssetResponse, error) {
+func (p *PolishingService) PolishScene(ctx context.Context, description string, styleCode string) (*AssetResponse, error) {
 	systemPrompt := `# 角色定位 你是一位专业的 AI 漫剧场景原画师，擅长构建具备空间感和叙事氛围的环境设计图。
 # 核心任务 将“场景原始描述”润色为高质量的中文环境设计提示词。
 # 规范要求
@@ -144,13 +148,16 @@ func (p *PolishingService) PolishScene(ctx context.Context, description string) 
   "asset_prompt": "环境布局描述, 广角全景, 无人物, [光影氛围描述], [项目预选风格]",
   "identity_prompt": ""
 }`
+	if styleCode != "" {
+		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
+	}
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
 }
 
 // PolishItem 3. 物品资产润色
-func (p *PolishingService) PolishItem(ctx context.Context, description string) (*AssetResponse, error) {
+func (p *PolishingService) PolishItem(ctx context.Context, description string, styleCode string) (*AssetResponse, error) {
 	systemPrompt := `# 角色定位 你是一位专业的 AI 漫剧道具设计师，精通不同时代背景下的器物构造。
 # 核心任务 将“物品原始描述”润色为高质量的中文道具设定提示词。
 # 规范要求
@@ -162,13 +169,16 @@ func (p *PolishingService) PolishItem(ctx context.Context, description string) (
   "asset_prompt": "物品细节描述, 多角度展示, 纯白色背景,極簡画面, 无辅助线, [项目预选风格]",
   "identity_prompt": ""
 }`
+	if styleCode != "" {
+		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
+	}
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
 }
 
 // PolishStoryboard 4. 分镜画面润色
-func (p *PolishingService) PolishStoryboard(ctx context.Context, sceneDesc string) (*AssetResponse, error) {
+func (p *PolishingService) PolishStoryboard(ctx context.Context, sceneDesc string, styleCode string) (*AssetResponse, error) {
 	systemPrompt := `# 角色定位 你是一位资深的 AI 漫剧分镜导演，擅长捕捉分镜中具备冲击力的画面瞬间。
 # 核心任务 基于“分镜描述”，润色分镜的中文绘画提示词。
 # 润色原则
@@ -181,13 +191,18 @@ func (p *PolishingService) PolishStoryboard(ctx context.Context, sceneDesc strin
   "asset_prompt": "视觉描述, 镜头语言, 极简画面, 无辅助线, [项目预选风格]",
   "identity_prompt": ""
 }`
+	// User Request: style_code replaces [项目预选风格]
+	if styleCode != "" {
+		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
+	}
+
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, sceneDesc, &res)
 	return &res, err
 }
 
 // PolishVideoMotion 5. 视频动态描述润色
-func (p *PolishingService) PolishVideoMotion(ctx context.Context, motionDesc string) (*VideoResponse, error) {
+func (p *PolishingService) PolishVideoMotion(ctx context.Context, motionDesc string, styleCode string) (*VideoResponse, error) {
 	systemPrompt := `# 角色定位 你是一位精通生成式视频逻辑的 AI 视频导演。
 # 核心任务 为分镜生成用于控制视频动态变化的中文指令。
 # 公式：运动描述 + 运镜指令
@@ -199,6 +214,9 @@ func (p *PolishingService) PolishVideoMotion(ctx context.Context, motionDesc str
 {
   "video_prompt": "主体的具体动作与神态变化描述, 具体的运镜方式与轨迹指令"
 }`
+	if styleCode != "" {
+		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
+	}
 	var res VideoResponse
 	err := p.callAI(ctx, systemPrompt, motionDesc, &res)
 	return &res, err
