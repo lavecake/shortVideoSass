@@ -2873,6 +2873,19 @@ WHERE m.id = $1::uuid
 		return service.ShotImageJob{}, true, true, err
 	}
 
+	// Mark shot as started once we accept a generation job.
+	// Keep `done` untouched so adopted shots stay `done` even if users generate again.
+	const qMarkShotInProgress = `
+UPDATE shots
+SET status = 'in_progress'::shot_status,
+    updated_at = now()
+WHERE id = $1::uuid
+  AND status = 'not_started'::shot_status
+`
+	if _, err := tx.Exec(ctx, qMarkShotInProgress, shotID); err != nil {
+		return service.ShotImageJob{}, true, true, err
+	}
+
 	const qInsert = `
 INSERT INTO shot_image_jobs (shot_id, requested_by_user_id, model_id, prompt_original, prompt_polished, output_count, params)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, nullif($5::text, ''), $6, coalesce($7::jsonb, '{}'::jsonb))
@@ -3006,6 +3019,19 @@ WHERE si.id = $1::uuid
 			}
 			return service.ShotVideoJob{}, true, true, true, false, err
 		}
+	}
+
+	// Mark shot as started once we accept a generation job.
+	// Keep `done` untouched so adopted shots stay `done` even if users generate again.
+	const qMarkShotInProgress = `
+UPDATE shots
+SET status = 'in_progress'::shot_status,
+    updated_at = now()
+WHERE id = $1::uuid
+  AND status = 'not_started'::shot_status
+`
+	if _, err := tx.Exec(ctx, qMarkShotInProgress, shotID); err != nil {
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
 	}
 
 	const qInsert = `
