@@ -56,7 +56,7 @@ func (s *projectServiceStub) DeleteTeamMember(ctx context.Context, userID string
 	panic("not implemented")
 }
 
-func (s *projectServiceStub) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32) error {
+func (s *projectServiceStub) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error {
 	panic("not implemented")
 }
 
@@ -89,4 +89,3 @@ func TestProjectsList_ReturnsUnderlyingErrorMessage(t *testing.T) {
 		t.Fatalf("message=%q, want %q", env.Message, "db exploded")
 	}
 }
-
