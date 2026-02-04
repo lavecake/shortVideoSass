@@ -489,12 +489,41 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 			}
 		}
 
+		// Look up prompts if available
+		var duration *float64
+		var promptVideo, promptFirstFrame, promptLastFrame *string
+
+		if resp.Prompts != nil && resp.Prompts.Shots != nil {
+			if p, ok := resp.Prompts.Shots[shot.ID]; ok {
+				d := p.Duration
+				duration = &d
+
+				if p.VideoPrompt != "" {
+					promptVideo = &p.VideoPrompt
+				}
+				if p.FirstFrame != "" {
+					promptFirstFrame = &p.FirstFrame
+				}
+				if p.LastFrame != "" {
+					promptLastFrame = &p.LastFrame
+				}
+			} else {
+				// Fallback: use duration from shot if available (ParseScript response also has duration in shot object)
+				d := shot.Duration
+				duration = &d
+			}
+		} else {
+			// Fallback: use duration from shot
+			d := shot.Duration
+			duration = &d
+		}
+
 		desc := shot.VisualDescription
 		if shot.Dialogue != "" {
 			desc += "\n\nDialogue: " + shot.Dialogue
 		}
 
-		created, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc)
+		created, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, duration, promptVideo, promptFirstFrame, promptLastFrame)
 		if err != nil {
 			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", ep.ID, "shot_seq", shot.Sequence, "err", err, "took_ms", time.Since(start).Milliseconds())

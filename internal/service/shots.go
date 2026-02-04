@@ -9,19 +9,23 @@ import (
 )
 
 type Shot struct {
-	ID          string
-	SortIndex   int32
-	ShotNo      *int32
-	Description *string
-	Cover       *string
-	Status      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID               string
+	SortIndex        int32
+	ShotNo           *int32
+	Description      *string
+	Cover            *string
+	Status           string
+	Duration         *float64
+	PromptVideo      *string
+	PromptFirstFrame *string
+	PromptLastFrame  *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type ShotRepo interface {
 	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
-	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string) (Shot, bool, bool, error)
+	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, bool, bool, error)
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
 	UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (Shot, bool, bool, error)
@@ -44,7 +48,7 @@ type ShotRepo interface {
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
 	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (ShotVideo, bool, bool, bool, error)
-	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string) (Shot, error)
+	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, error)
 	DeleteByEpisodeID(ctx context.Context, episodeID string) error
 }
 
@@ -64,17 +68,21 @@ type ShotDetail struct {
 }
 
 type ShotDetailShot struct {
-	ID             string
-	EpisodeID      string
-	SortIndex      int32
-	ShotNo         *int32
-	Description    *string
-	Cover          *string
-	Status         string
-	AdoptedVideoID *string
-	AdoptedVideo   *ShotVideo
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID               string
+	EpisodeID        string
+	SortIndex        int32
+	ShotNo           *int32
+	Description      *string
+	Cover            *string
+	Status           string
+	Duration         *float64
+	PromptVideo      *string
+	PromptFirstFrame *string
+	PromptLastFrame  *string
+	AdoptedVideoID   *string
+	AdoptedVideo     *ShotVideo
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type ShotVideo struct {
@@ -191,7 +199,7 @@ func (s *ShotService) CreateByEpisode(ctx context.Context, userID string, projec
 		}
 	}
 
-	out, projectOK, episodeOK, err := s.repo.CreateByEpisode(ctx, userID, projectID, episodeID, description)
+	out, projectOK, episodeOK, err := s.repo.CreateByEpisode(ctx, userID, projectID, episodeID, description, nil, nil, nil, nil)
 	if err != nil {
 		return Shot{}, err
 	}
