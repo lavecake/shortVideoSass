@@ -110,6 +110,30 @@ func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent
 	return nil
 }
 
+// --- Helper ---
+
+var stylePrompts = map[string]string{
+	"anime":            "anime style,cel shading,clean lines,vibrant colors",
+	"realistic":        "photorealistic,highly detailed,8k,professional photography",
+	"3d":               "3D render,octane render,unreal engine,high poly,realistic lighting",
+	"watercolor":       "watercolor painting,soft edges,flowing colors,artistic,traditional media",
+	"comic":            "comic style,bold outlines,halftone dots,dynamic composition",
+	"chinese_painting": "chinese ink painting style,traditional chinese art,elegant brushwork,subtle colors",
+	"oil_painting":     "oil painting,classical art style,rich textures,dramatic lighting",
+}
+
+func getStylePrompt(code string) string {
+	if code == "" {
+		code = "anime"
+	}
+	if p, ok := stylePrompts[code]; ok {
+		return p
+	}
+	// Fallback: if unknown code, default to anime prompt or return empty?
+	// User said default is anime. If code is unknown, maybe just use anime prompt.
+	return stylePrompts["anime"]
+}
+
 // --- 业务方法 ---
 
 // PolishCharacter 1. 角色资产润色
@@ -126,9 +150,9 @@ func (p *PolishingService) PolishCharacter(ctx context.Context, description stri
   "asset_prompt": "角色视觉特征描述, 纯白色背景, 全身三视图, 极简画面, 严禁出现任何线稿与辅助线, [项目预选风格]",
   "identity_prompt": "英文简短身份锚点"
 }`
-	if styleCode != "" {
-		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
-	}
+	stylePrompt := getStylePrompt(styleCode)
+	systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", stylePrompt)
+
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
@@ -148,9 +172,9 @@ func (p *PolishingService) PolishScene(ctx context.Context, description string, 
   "asset_prompt": "环境布局描述, 广角全景, 无人物, [光影氛围描述], [项目预选风格]",
   "identity_prompt": ""
 }`
-	if styleCode != "" {
-		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
-	}
+	stylePrompt := getStylePrompt(styleCode)
+	systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", stylePrompt)
+
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
@@ -169,9 +193,9 @@ func (p *PolishingService) PolishItem(ctx context.Context, description string, s
   "asset_prompt": "物品细节描述, 多角度展示, 纯白色背景,極簡画面, 无辅助线, [项目预选风格]",
   "identity_prompt": ""
 }`
-	if styleCode != "" {
-		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
-	}
+	stylePrompt := getStylePrompt(styleCode)
+	systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", stylePrompt)
+
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, description, &res)
 	return &res, err
@@ -191,10 +215,8 @@ func (p *PolishingService) PolishStoryboard(ctx context.Context, sceneDesc strin
   "asset_prompt": "视觉描述, 镜头语言, 极简画面, 无辅助线, [项目预选风格]",
   "identity_prompt": ""
 }`
-	// User Request: style_code replaces [项目预选风格]
-	if styleCode != "" {
-		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
-	}
+	stylePrompt := getStylePrompt(styleCode)
+	systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", stylePrompt)
 
 	var res AssetResponse
 	err := p.callAI(ctx, systemPrompt, sceneDesc, &res)
@@ -214,9 +236,9 @@ func (p *PolishingService) PolishVideoMotion(ctx context.Context, motionDesc str
 {
   "video_prompt": "主体的具体动作与神态变化描述, 具体的运镜方式与轨迹指令"
 }`
-	if styleCode != "" {
-		systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", styleCode)
-	}
+	stylePrompt := getStylePrompt(styleCode)
+	systemPrompt = strings.ReplaceAll(systemPrompt, "[项目预选风格]", stylePrompt)
+
 	var res VideoResponse
 	err := p.callAI(ctx, systemPrompt, motionDesc, &res)
 	return &res, err

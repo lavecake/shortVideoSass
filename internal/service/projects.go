@@ -341,7 +341,7 @@ func (s *ProjectService) UpdateTeamMember(ctx context.Context, userID string, pr
 	return item, nil
 }
 
-func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32) error {
+func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return errors.New("project_id is required")
@@ -356,6 +356,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		"user_id", strings.TrimSpace(userID),
 		"project_id", projectID,
 		"episode_no", episodeNo,
+		"style_code", styleCode,
 		"script_url", redactURLForLog(scriptURL),
 	)
 
@@ -371,7 +372,11 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	}
 
 	// 1. Call AI Service
-	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, "anime")
+	aiStyle := styleCode
+	if aiStyle == "" {
+		aiStyle = "anime"
+	}
+	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, aiStyle)
 	if err != nil {
 		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
 		slog.Error("parse script failed", "stage", "ai_process", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
