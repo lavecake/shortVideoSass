@@ -55,6 +55,7 @@ type SettingRepo interface {
 	Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, bool, error)
 	CreateGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage) (SettingGenerationJob, bool, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
+	ListActiveGenerationJobsBySettingID(ctx context.Context, requesterUserID string, projectID string, settingID string, limit *int32) ([]SettingGenerationJob, bool, bool, error)
 	ListImagesByGenerationJobID(ctx context.Context, requesterUserID string, projectID string, jobID string) ([]SettingImage, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
 	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
@@ -291,6 +292,39 @@ func (s *SettingService) GetGenerationJob(ctx context.Context, userID string, pr
 
 	job.Prompt = strings.TrimSpace(job.Prompt)
 	return job, nil
+}
+
+func (s *SettingService) ListActiveGenerationJobsBySetting(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]SettingGenerationJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return nil, errors.New("setting_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+
+	items, projectOK, settingOK, err := s.repo.ListActiveGenerationJobsBySettingID(ctx, userID, projectID, settingID, limit)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
+	}
+	if !settingOK {
+		return nil, errors.New("setting not found")
+	}
+
+	for i := range items {
+		items[i].Prompt = strings.TrimSpace(items[i].Prompt)
+	}
+	return items, nil
 }
 
 func (s *SettingService) ListImagesByGenerationJob(ctx context.Context, userID string, projectID string, jobID string) ([]SettingImage, error) {

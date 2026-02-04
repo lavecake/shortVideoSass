@@ -37,6 +37,8 @@ type ShotRepo interface {
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
+	ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotImageJob, bool, bool, error)
+	ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, bool, bool, error)
 	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
@@ -744,6 +746,36 @@ func (s *ShotService) ListVideos(ctx context.Context, userID string, projectID s
 	return items, nil
 }
 
+func (s *ShotService) ListActiveVideoJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return nil, errors.New("shot_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+
+	items, projectOK, shotOK, err := s.repo.ListActiveVideoJobsByShotID(ctx, userID, projectID, shotID, limit)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
+	}
+	if !shotOK {
+		return nil, errors.New("shot not found")
+	}
+
+	return items, nil
+}
+
 func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
@@ -798,6 +830,48 @@ func (s *ShotService) ListImages(ctx context.Context, userID string, projectID s
 	if !shotOK {
 		return nil, errors.New("shot not found")
 	}
+	return items, nil
+}
+
+func (s *ShotService) ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]ShotImageJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return nil, errors.New("shot_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+
+	items, projectOK, shotOK, err := s.repo.ListActiveImageJobsByShotID(ctx, userID, projectID, shotID, limit)
+	if err != nil {
+		return nil, err
+	}
+	if !projectOK {
+		return nil, errors.New("project not found")
+	}
+	if !shotOK {
+		return nil, errors.New("shot not found")
+	}
+
+	for i := range items {
+		items[i].PromptOriginal = strings.TrimSpace(items[i].PromptOriginal)
+		if items[i].PromptPolished != nil {
+			p := strings.TrimSpace(*items[i].PromptPolished)
+			if p == "" {
+				items[i].PromptPolished = nil
+			} else {
+				items[i].PromptPolished = &p
+			}
+		}
+	}
+
 	return items, nil
 }
 

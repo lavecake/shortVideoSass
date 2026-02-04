@@ -1083,6 +1083,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: all
+          in: query
+          required: false
+          description: When true, returns an object containing both `images` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          schema:
+            type: boolean
         - name: selected
           in: query
           required: false
@@ -1112,6 +1118,7 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeSettingImages"
+                  - $ref: "#/components/schemas/EnvelopeSettingImagesAll"
                   - $ref: "#/components/schemas/EnvelopeError"
     post:
       tags: [Projects]
@@ -1627,6 +1634,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: all
+          in: query
+          required: false
+          description: When true, returns an object containing both `images` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          schema:
+            type: boolean
         - name: limit
           in: query
           required: false
@@ -1650,6 +1663,7 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotImages"
+                  - $ref: "#/components/schemas/EnvelopeShotImagesAll"
                   - $ref: "#/components/schemas/EnvelopeError"
   /api/v1/projects/{projectId}/shots/{shotId}/images/{imageId}:
     parameters:
@@ -1732,6 +1746,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: all
+          in: query
+          required: false
+          description: When true, returns an object containing both `videos` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          schema:
+            type: boolean
         - name: limit
           in: query
           required: false
@@ -1755,6 +1775,7 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotVideos"
+                  - $ref: "#/components/schemas/EnvelopeShotVideosAll"
                   - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/shots/{shotId}/adopted-video:
@@ -2895,6 +2916,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShotVideo"
+    ShotVideosAll:
+      type: object
+      required: [videos, generating_jobs]
+      properties:
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotVideo"
+        generating_jobs:
+          type: array
+          description: Active jobs (queued/running) for this shot.
+          items:
+            $ref: "#/components/schemas/ShotVideoJob"
+    EnvelopeShotVideosAll:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotVideosAll"
 
     EnvelopeShotVideo:
       type: object
@@ -2998,6 +3044,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShotImage"
+    ShotImagesAll:
+      type: object
+      required: [images, generating_jobs]
+      properties:
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotImage"
+        generating_jobs:
+          type: array
+          description: Active jobs (queued/running) for this shot.
+          items:
+            $ref: "#/components/schemas/ShotImageJob"
+    EnvelopeShotImagesAll:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotImagesAll"
 
     CreateShotImageJobRequest:
       type: object
@@ -3352,6 +3423,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SettingImage"
+    SettingImagesAll:
+      type: object
+      required: [images, generating_jobs]
+      properties:
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingImage"
+        generating_jobs:
+          type: array
+          description: Active jobs (queued/running) for this setting.
+          items:
+            $ref: "#/components/schemas/SettingGenerationJob"
+    EnvelopeSettingImagesAll:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/SettingImagesAll"
     SelectSettingImagesRequest:
       type: object
       required: [setting_image_ids]

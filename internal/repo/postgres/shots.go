@@ -2124,6 +2124,190 @@ ORDER BY si.created_at DESC, si.id ASC
 	return out, true, true, nil
 }
 
+func (r *ShotRepo) ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  j.id::text,
+  j.status::text,
+  j.model_id::text,
+  j.prompt_original,
+  j.prompt_polished,
+  j.output_count,
+  j.created_at
+FROM shot_image_jobs j
+WHERE j.shot_id = $1::uuid
+  AND j.status IN ('queued'::job_status, 'running'::job_status)
+ORDER BY j.created_at DESC, j.id ASC
+`)
+
+	args := []any{shotID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ShotImageJob, 0)
+	for rows.Next() {
+		var job service.ShotImageJob
+		var createdAt time.Time
+		if err := rows.Scan(
+			&job.ID,
+			&job.Status,
+			&job.ModelID,
+			&job.PromptOriginal,
+			&job.PromptPolished,
+			&job.OutputCount,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		job.CreatedAt = createdAt
+		out = append(out, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  j.id::text,
+  j.status::text,
+  j.mode::text,
+  j.model_id::text,
+  j.duration_seconds,
+  j.first_frame_image_id::text,
+  j.last_frame_image_id::text,
+  j.created_at
+FROM shot_video_jobs j
+WHERE j.shot_id = $1::uuid
+  AND j.status IN ('queued'::job_status, 'running'::job_status)
+ORDER BY j.created_at DESC, j.id ASC
+`)
+
+	args := []any{shotID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.ShotVideoJob, 0)
+	for rows.Next() {
+		var job service.ShotVideoJob
+		var createdAt time.Time
+		if err := rows.Scan(
+			&job.ID,
+			&job.Status,
+			&job.Mode,
+			&job.ModelID,
+			&job.DurationSeconds,
+			&job.FirstFrameImageID,
+			&job.LastFrameImageID,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		job.CreatedAt = createdAt
+		out = append(out, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+
+	return out, true, true, nil
+}
+
 func (r *ShotRepo) ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]service.ShotImage, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1

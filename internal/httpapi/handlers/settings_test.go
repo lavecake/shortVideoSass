@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"inspoflow/internal/httpapi/middleware"
 	"inspoflow/internal/httpapi/response"
@@ -14,11 +15,13 @@ import (
 )
 
 type settingServiceStub struct {
-	listFn         func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
-	getJobFn       func(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
-	listJobImgsFn  func(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
-	selectImagesFn func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
-	deleteImageFn  func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
+	listFn           func(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	getJobFn         func(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
+	listJobImgsFn    func(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
+	listImagesFn     func(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
+	listActiveJobsFn func(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error)
+	selectImagesFn   func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
+	deleteImageFn    func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
 }
 
 func (s *settingServiceStub) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error) {
@@ -50,8 +53,18 @@ func (s *settingServiceStub) ListImagesByGenerationJob(ctx context.Context, user
 	return s.listJobImgsFn(ctx, userID, projectID, jobID)
 }
 
+func (s *settingServiceStub) ListActiveGenerationJobsBySetting(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error) {
+	if s.listActiveJobsFn == nil {
+		return nil, nil
+	}
+	return s.listActiveJobsFn(ctx, userID, projectID, settingID, limit)
+}
+
 func (s *settingServiceStub) ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error) {
-	panic("not implemented")
+	if s.listImagesFn == nil {
+		return nil, nil
+	}
+	return s.listImagesFn(ctx, userID, projectID, settingID, selected, limit, offset)
 }
 
 func (s *settingServiceStub) AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error) {
@@ -143,6 +156,121 @@ func TestListCharacters_ImagesQueryFlags(t *testing.T) {
 				t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 			}
 		})
+	}
+}
+
+func TestListSettingImages_DefaultReturnsArray(t *testing.T) {
+	ts := time.Unix(1700000000, 0).UTC()
+	url1 := "https://example.com/1.png"
+
+	svc := &settingServiceStub{
+		listImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error) {
+			if userID != "u1" || projectID != "p1" || settingID != "s1" {
+				t.Fatalf("ListImages args userID=%q projectID=%q settingID=%q", userID, projectID, settingID)
+			}
+			if selected != nil {
+				t.Fatalf("selected=%v, want nil", *selected)
+			}
+			if limit == nil || *limit != 20 {
+				t.Fatalf("limit=%v, want 20", limit)
+			}
+			if offset == nil || *offset != 0 {
+				t.Fatalf("offset=%v, want 0", offset)
+			}
+			return []service.SettingImage{
+				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
+			}, nil
+		},
+	}
+	h := NewSettingHandler(svc)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/settings/s1/images?limit=20&offset=0", nil)
+	req.SetPathValue("projectId", "p1")
+	req.SetPathValue("settingId", "s1")
+	req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+	rr := httptest.NewRecorder()
+	h.ListImages(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+	}
+
+	var env response.Envelope[[]SettingImageDTO]
+	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if env.Code != response.CodeSuccess {
+		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+	}
+	if len(env.Data) != 1 {
+		t.Fatalf("len(data)=%d, want 1", len(env.Data))
+	}
+	if env.Data[0].ID != "i1" || env.Data[0].AssetID != "a1" || env.Data[0].URL == nil || *env.Data[0].URL != url1 {
+		t.Fatalf("unexpected image: %#v", env.Data[0])
+	}
+}
+
+func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
+	ts := time.Unix(1700000000, 0).UTC()
+	url1 := "https://example.com/1.png"
+	url2 := "https://example.com/2.png"
+
+	svc := &settingServiceStub{
+		listImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error) {
+			return []service.SettingImage{
+				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
+			}, nil
+		},
+		listActiveJobsFn: func(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error) {
+			if userID != "u1" || projectID != "p1" || settingID != "s1" {
+				t.Fatalf("ListActiveGenerationJobsBySetting args userID=%q projectID=%q settingID=%q", userID, projectID, settingID)
+			}
+			return []service.SettingGenerationJob{
+				{ID: "j1", SettingID: "s1", Status: "running", ModelID: nil, Prompt: "prompt", OutputCount: 2, CreatedAt: ts},
+			}, nil
+		},
+		listJobImgsFn: func(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error) {
+			if jobID != "j1" {
+				t.Fatalf("jobID=%q, want %q", jobID, "j1")
+			}
+			return []service.SettingImage{
+				{ID: "i2", AssetID: "a2", URL: &url2, Source: "generated", IsSelected: false, CreatedAt: ts},
+			}, nil
+		},
+	}
+	h := NewSettingHandler(svc)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/settings/s1/images?limit=20&offset=0&all=true", nil)
+	req.SetPathValue("projectId", "p1")
+	req.SetPathValue("settingId", "s1")
+	req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+	rr := httptest.NewRecorder()
+	h.ListImages(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+	}
+
+	var env response.Envelope[SettingImagesAllDTO]
+	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if env.Code != response.CodeSuccess {
+		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
+	}
+	if len(env.Data.Images) != 1 {
+		t.Fatalf("len(images)=%d, want 1", len(env.Data.Images))
+	}
+	if len(env.Data.GeneratingJobs) != 1 {
+		t.Fatalf("len(generating_jobs)=%d, want 1", len(env.Data.GeneratingJobs))
+	}
+	if env.Data.GeneratingJobs[0].ID != "j1" || env.Data.GeneratingJobs[0].Status != "running" {
+		t.Fatalf("unexpected job: %#v", env.Data.GeneratingJobs[0])
+	}
+	if env.Data.GeneratingJobs[0].ImagesURL == nil || len(env.Data.GeneratingJobs[0].ImagesURL) != 1 || env.Data.GeneratingJobs[0].ImagesURL[0] != url2 {
+		t.Fatalf("unexpected images_url: %v", env.Data.GeneratingJobs[0].ImagesURL)
 	}
 }
 

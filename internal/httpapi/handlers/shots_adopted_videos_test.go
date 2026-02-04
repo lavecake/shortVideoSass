@@ -14,12 +14,16 @@ import (
 )
 
 type shotServiceStub struct {
-	listAdoptedFn       func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
-	getDetailFn         func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
-	updateDescriptionFn func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
-	updateCoverFn       func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
-	getImageJobFn       func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
-	listImagesByJobFn   func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
+	listAdoptedFn         func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	getDetailFn           func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
+	updateDescriptionFn   func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
+	updateCoverFn         func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
+	listImagesFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
+	listActiveJobsFn      func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error)
+	listVideosFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
+	listActiveVideoJobsFn func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error)
+	getImageJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
+	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
@@ -73,17 +77,35 @@ func (s *shotServiceStub) ReplaceItems(ctx context.Context, userID string, proje
 func (s *shotServiceStub) Delete(ctx context.Context, userID string, projectID string, shotID string) error {
 	panic("not implemented")
 }
-func (s *shotServiceStub) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
-	panic("not implemented")
-}
 func (s *shotServiceStub) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
 	if s.listAdoptedFn == nil {
 		return nil, nil
 	}
 	return s.listAdoptedFn(ctx, userID, projectID, limit, offset)
 }
+func (s *shotServiceStub) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
+	if s.listVideosFn == nil {
+		return nil, nil
+	}
+	return s.listVideosFn(ctx, userID, projectID, shotID, limit, offset)
+}
+func (s *shotServiceStub) ListActiveVideoJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error) {
+	if s.listActiveVideoJobsFn == nil {
+		return nil, nil
+	}
+	return s.listActiveVideoJobsFn(ctx, userID, projectID, shotID, limit)
+}
 func (s *shotServiceStub) ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error) {
-	panic("not implemented")
+	if s.listImagesFn == nil {
+		return nil, nil
+	}
+	return s.listImagesFn(ctx, userID, projectID, shotID, limit, offset)
+}
+func (s *shotServiceStub) ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error) {
+	if s.listActiveJobsFn == nil {
+		return nil, nil
+	}
+	return s.listActiveJobsFn(ctx, userID, projectID, shotID, limit)
 }
 func (s *shotServiceStub) ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error) {
 	if s.listImagesByJobFn == nil {

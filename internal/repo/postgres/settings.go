@@ -428,6 +428,100 @@ WHERE s.project_id = $1::uuid
 	return job, true, true, nil
 }
 
+func (r *SettingRepo) ListActiveGenerationJobsBySettingID(ctx context.Context, requesterUserID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, false, nil
+		}
+		return nil, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  j.id::text,
+  j.status::text,
+  j.model_id::text,
+  j.prompt,
+  j.output_count,
+  j.created_at
+FROM setting_generation_jobs j
+WHERE j.setting_id = $1::uuid
+  AND j.status IN ('queued'::job_status, 'running'::job_status)
+ORDER BY j.created_at DESC, j.id ASC
+`)
+
+	args := []any{settingID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, true, errors.New("invalid setting_id")
+		}
+		return nil, true, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.SettingGenerationJob, 0)
+	for rows.Next() {
+		var job service.SettingGenerationJob
+		var createdAt time.Time
+		if err := rows.Scan(
+			&job.ID,
+			&job.Status,
+			&job.ModelID,
+			&job.Prompt,
+			&job.OutputCount,
+			&createdAt,
+		); err != nil {
+			return nil, true, true, err
+		}
+		job.SettingID = settingID
+		job.CreatedAt = createdAt
+		out = append(out, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, true, err
+	}
+
+	return out, true, true, nil
+}
+
 func (r *SettingRepo) ListImagesByGenerationJobID(ctx context.Context, requesterUserID string, projectID string, jobID string) ([]service.SettingImage, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
