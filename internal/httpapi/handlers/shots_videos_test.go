@@ -32,6 +32,12 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 				{ID: "v1", AssetID: "a1", URL: &url1, JobID: nil, CreatedAt: ts},
 			}, nil
 		},
+		countVideosFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+			if userID != "u1" || projectID != "p1" || shotID != "s1" {
+				t.Fatalf("CountVideos args userID=%q projectID=%q shotID=%q", userID, projectID, shotID)
+			}
+			return 1, nil
+		},
 	}
 	h := NewShotHandler(svc)
 
@@ -47,18 +53,21 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 	}
 
-	var env response.Envelope[[]ShotVideoDTO]
+	var env response.Envelope[Paginated[ShotVideoDTO]]
 	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if len(env.Data) != 1 {
-		t.Fatalf("len(data)=%d, want 1", len(env.Data))
+	if env.Data.Total != 1 {
+		t.Fatalf("total=%d, want 1", env.Data.Total)
 	}
-	if env.Data[0].ID != "v1" || env.Data[0].AssetID != "a1" || env.Data[0].URL == nil || *env.Data[0].URL != url1 {
-		t.Fatalf("unexpected video: %#v", env.Data[0])
+	if len(env.Data.Items) != 1 {
+		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
+	}
+	if env.Data.Items[0].ID != "v1" || env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
+		t.Fatalf("unexpected video: %#v", env.Data.Items[0])
 	}
 }
 
@@ -71,6 +80,9 @@ func TestListShotVideos_AllIncludesGeneratingJobs(t *testing.T) {
 			return []service.ShotVideo{
 				{ID: "v1", AssetID: "a1", URL: &url1, JobID: nil, CreatedAt: ts},
 			}, nil
+		},
+		countVideosFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+			return 1, nil
 		},
 		listActiveVideoJobsFn: func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error) {
 			if userID != "u1" || projectID != "p1" || shotID != "s1" {
@@ -102,8 +114,11 @@ func TestListShotVideos_AllIncludesGeneratingJobs(t *testing.T) {
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if len(env.Data.Videos) != 1 {
-		t.Fatalf("len(videos)=%d, want 1", len(env.Data.Videos))
+	if env.Data.Total != 1 {
+		t.Fatalf("total=%d, want 1", env.Data.Total)
+	}
+	if len(env.Data.Items) != 1 {
+		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
 	}
 	if len(env.Data.GeneratingJobs) != 1 {
 		t.Fatalf("len(generating_jobs)=%d, want 1", len(env.Data.GeneratingJobs))

@@ -12,6 +12,7 @@ import (
 
 type EpisodeService interface {
 	List(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.Episode, error)
+	CountByProject(ctx context.Context, userID string, projectID string) (int64, error)
 	Delete(ctx context.Context, userID string, projectID string, episodeID string) error
 }
 
@@ -68,6 +69,16 @@ func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	total, err := h.svc.CountByProject(r.Context(), userID, projectID)
+	if err != nil {
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+
 	out := make([]EpisodeDTO, 0, len(items))
 	for _, e := range items {
 		out = append(out, EpisodeDTO{
@@ -77,7 +88,7 @@ func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: e.CreatedAt.Format(time.RFC3339),
 		})
 	}
-	response.OK(w, out)
+	response.OK(w, Paginated[EpisodeDTO]{Items: out, Total: total})
 }
 
 func (h *EpisodeHandler) Delete(w http.ResponseWriter, r *http.Request) {

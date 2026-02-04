@@ -1070,7 +1070,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EnvelopeSettingImages"
+                  - $ref: "#/components/schemas/EnvelopeSettingImagesArray"
                   - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/settings/{settingId}/images:
@@ -1086,7 +1086,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing both `images` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: selected
@@ -1637,7 +1637,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing both `images` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -1749,7 +1749,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing both `videos` and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -2639,6 +2639,18 @@ components:
         created_at:
           type: string
           format: date-time
+    EpisodePage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
     EnvelopeEpisodes:
       type: object
       required: [code, message, data]
@@ -2650,9 +2662,7 @@ components:
           type: string
           example: success
         data:
-          type: array
-          items:
-            $ref: "#/components/schemas/Episode"
+          $ref: "#/components/schemas/EpisodePage"
 
     Shot:
       type: object
@@ -2683,6 +2693,18 @@ components:
         updated_at:
           type: string
           format: date-time
+    ShotPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Shot"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
     EnvelopeShots:
       type: object
       required: [code, message, data]
@@ -2694,9 +2716,7 @@ components:
           type: string
           example: success
         data:
-          type: array
-          items:
-            $ref: "#/components/schemas/Shot"
+          $ref: "#/components/schemas/ShotPage"
 
     EnvelopeShot:
       type: object
@@ -2901,6 +2921,18 @@ components:
         created_at:
           type: string
           format: date-time
+    ShotVideoPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotVideo"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
 
     EnvelopeShotVideos:
       type: object
@@ -2913,17 +2945,19 @@ components:
           type: string
           example: success
         data:
-          type: array
-          items:
-            $ref: "#/components/schemas/ShotVideo"
+          $ref: "#/components/schemas/ShotVideoPage"
     ShotVideosAll:
       type: object
-      required: [videos, generating_jobs]
+      required: [items, total, generating_jobs]
       properties:
-        videos:
+        items:
           type: array
           items:
             $ref: "#/components/schemas/ShotVideo"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
         generating_jobs:
           type: array
           description: Active jobs (queued/running) for this shot.
@@ -2993,6 +3027,19 @@ components:
         video:
           $ref: "#/components/schemas/ShotVideo"
 
+    AdoptedShotVideoPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdoptedShotVideo"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+
     EnvelopeAdoptedShotVideos:
       type: object
       required: [code, message, data]
@@ -3004,9 +3051,7 @@ components:
           type: string
           example: success
         data:
-          type: array
-          items:
-            $ref: "#/components/schemas/AdoptedShotVideo"
+          $ref: "#/components/schemas/AdoptedShotVideoPage"
 
     ShotImage:
       type: object
@@ -3029,6 +3074,18 @@ components:
         created_at:
           type: string
           format: date-time
+    ShotImagePage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShotImage"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
 
     EnvelopeShotImages:
       type: object
@@ -3041,17 +3098,19 @@ components:
           type: string
           example: success
         data:
-          type: array
-          items:
-            $ref: "#/components/schemas/ShotImage"
+          $ref: "#/components/schemas/ShotImagePage"
     ShotImagesAll:
       type: object
-      required: [images, generating_jobs]
+      required: [items, total, generating_jobs]
       properties:
-        images:
+        items:
           type: array
           items:
             $ref: "#/components/schemas/ShotImage"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
         generating_jobs:
           type: array
           description: Active jobs (queued/running) for this shot.
@@ -3409,7 +3468,7 @@ components:
           example: success
         data:
           $ref: "#/components/schemas/SettingImage"
-    EnvelopeSettingImages:
+    EnvelopeSettingImagesArray:
       type: object
       required: [code, message, data]
       properties:
@@ -3423,14 +3482,42 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SettingImage"
-    SettingImagesAll:
+    EnvelopeSettingImages:
       type: object
-      required: [images, generating_jobs]
+      required: [code, message, data]
       properties:
-        images:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/SettingImagePage"
+    SettingImagePage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
           type: array
           items:
             $ref: "#/components/schemas/SettingImage"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    SettingImagesAll:
+      type: object
+      required: [items, total, generating_jobs]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SettingImage"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
         generating_jobs:
           type: array
           description: Active jobs (queued/running) for this setting.

@@ -21,6 +21,7 @@ type SettingService interface {
 	ListImagesByGenerationJob(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
 	ListActiveGenerationJobsBySetting(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error)
 	ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
+	CountImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error)
 	AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error)
 	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
@@ -507,7 +508,8 @@ type AttachSettingImageRequest struct {
 }
 
 type SettingImagesAllDTO struct {
-	Images         []SettingImageDTO         `json:"images"`
+	Items          []SettingImageDTO         `json:"items"`
+	Total          int64                     `json:"total"`
 	GeneratingJobs []SettingGenerationJobDTO `json:"generating_jobs"`
 }
 
@@ -589,6 +591,21 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	total, err := h.svc.CountImages(r.Context(), userID, projectID, settingID, selected)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
 	out := make([]SettingImageDTO, 0, len(items))
 	for _, img := range items {
 		out = append(out, SettingImageDTO{
@@ -602,7 +619,7 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if all == nil || !*all {
-		response.OK(w, out)
+		response.OK(w, Paginated[SettingImageDTO]{Items: out, Total: total})
 		return
 	}
 
@@ -660,7 +677,7 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	response.OK(w, SettingImagesAllDTO{Images: out, GeneratingJobs: outJobs})
+	response.OK(w, SettingImagesAllDTO{Items: out, Total: total, GeneratingJobs: outJobs})
 }
 
 func (h *SettingHandler) PostImage(w http.ResponseWriter, r *http.Request) {

@@ -1026,6 +1026,64 @@ ORDER BY si.created_at DESC, si.id ASC
 	return out, true, true, nil
 }
 
+func (r *SettingRepo) CountImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool) (int64, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, false, nil
+		}
+		return 0, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := r.pool.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, true, false, nil
+		}
+		return 0, true, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT COUNT(1)
+FROM setting_images si
+WHERE si.setting_id = $1::uuid
+`)
+
+	args := []any{settingID}
+	if selected != nil {
+		args = append(args, *selected)
+		sb.WriteString(fmt.Sprintf(" AND si.is_selected = $%d", len(args)))
+	}
+
+	var total int64
+	if err := r.pool.QueryRow(ctx, sb.String(), args...).Scan(&total); err != nil {
+		return 0, true, true, err
+	}
+	return total, true, true, nil
+}
+
 func (r *SettingRepo) DeleteImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (projectOK bool, settingOK bool, imageOK bool, err error) {
 	const qProjectOK = `
 SELECT 1

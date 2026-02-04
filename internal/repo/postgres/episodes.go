@@ -79,6 +79,42 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 	return out, true, rows.Err()
 }
 
+func (r *EpisodeRepo) CountByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM episodes e
+WHERE e.project_id = $1::uuid
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, projectID).Scan(&total); err != nil {
+		return 0, true, err
+	}
+	return total, true, nil
+}
+
 func (r *EpisodeRepo) Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error) {
 	const qProjectOK = `
 SELECT 1

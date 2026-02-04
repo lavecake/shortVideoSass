@@ -16,6 +16,7 @@ type Episode struct {
 
 type EpisodeRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]Episode, bool, error)
+	CountByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error)
 	Create(ctx context.Context, projectID string, episodeNo int32, title *string) (Episode, error)
 }
@@ -63,6 +64,22 @@ func (s *EpisodeService) List(ctx context.Context, userID string, projectID stri
 	}
 
 	return items, nil
+}
+
+func (s *EpisodeService) CountByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+
+	total, ok, err := s.repo.CountByProject(ctx, userID, projectID)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, errors.New("project not found")
+	}
+	return total, nil
 }
 
 func (s *EpisodeService) Delete(ctx context.Context, userID string, projectID string, episodeID string) error {

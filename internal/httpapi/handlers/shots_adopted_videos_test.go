@@ -15,19 +15,29 @@ import (
 
 type shotServiceStub struct {
 	listAdoptedFn         func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	countAdoptedFn        func(ctx context.Context, userID string, projectID string) (int64, error)
 	getDetailFn           func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	updateDescriptionFn   func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
 	updateCoverFn         func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
 	listImagesFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
+	countImagesFn         func(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	listActiveJobsFn      func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error)
 	listVideosFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
+	countVideosFn         func(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	listActiveVideoJobsFn func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error)
 	getImageJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
 	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
+	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
 	panic("not implemented")
+}
+func (s *shotServiceStub) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+	if s.countByEpisodeFn == nil {
+		return 0, nil
+	}
+	return s.countByEpisodeFn(ctx, userID, projectID, episodeID)
 }
 func (s *shotServiceStub) CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error) {
 	panic("not implemented")
@@ -83,11 +93,23 @@ func (s *shotServiceStub) ListAdoptedVideosByProject(ctx context.Context, userID
 	}
 	return s.listAdoptedFn(ctx, userID, projectID, limit, offset)
 }
+func (s *shotServiceStub) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+	if s.countAdoptedFn == nil {
+		return 0, nil
+	}
+	return s.countAdoptedFn(ctx, userID, projectID)
+}
 func (s *shotServiceStub) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
 	if s.listVideosFn == nil {
 		return nil, nil
 	}
 	return s.listVideosFn(ctx, userID, projectID, shotID, limit, offset)
+}
+func (s *shotServiceStub) CountVideos(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+	if s.countVideosFn == nil {
+		return 0, nil
+	}
+	return s.countVideosFn(ctx, userID, projectID, shotID)
 }
 func (s *shotServiceStub) ListActiveVideoJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error) {
 	if s.listActiveVideoJobsFn == nil {
@@ -100,6 +122,12 @@ func (s *shotServiceStub) ListImages(ctx context.Context, userID string, project
 		return nil, nil
 	}
 	return s.listImagesFn(ctx, userID, projectID, shotID, limit, offset)
+}
+func (s *shotServiceStub) CountImages(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+	if s.countImagesFn == nil {
+		return 0, nil
+	}
+	return s.countImagesFn(ctx, userID, projectID, shotID)
 }
 func (s *shotServiceStub) ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error) {
 	if s.listActiveJobsFn == nil {
@@ -154,6 +182,15 @@ func TestListAdoptedVideosByProject_DefaultPagination(t *testing.T) {
 			}
 			return []service.AdoptedShotVideo{}, nil
 		},
+		countAdoptedFn: func(ctx context.Context, userID string, projectID string) (int64, error) {
+			if userID != "u1" {
+				t.Fatalf("userID=%q, want %q", userID, "u1")
+			}
+			if projectID != "p" {
+				t.Fatalf("projectID=%q, want %q", projectID, "p")
+			}
+			return 0, nil
+		},
 	}
 	h := NewShotHandler(svc)
 
@@ -171,7 +208,7 @@ func TestListAdoptedVideosByProject_DefaultPagination(t *testing.T) {
 		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 	}
 
-	var env response.Envelope[[]AdoptedShotVideoDTO]
+	var env response.Envelope[Paginated[AdoptedShotVideoDTO]]
 	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
@@ -235,6 +272,9 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 				},
 			}, nil
 		},
+		countAdoptedFn: func(ctx context.Context, userID string, projectID string) (int64, error) {
+			return 1, nil
+		},
 	}
 	h := NewShotHandler(svc)
 
@@ -245,17 +285,20 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.ListAdoptedVideosByProject(rr, req)
 
-	var env response.Envelope[[]AdoptedShotVideoDTO]
+	var env response.Envelope[Paginated[AdoptedShotVideoDTO]]
 	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if len(env.Data) != 1 {
-		t.Fatalf("len(data)=%d, want %d", len(env.Data), 1)
+	if env.Data.Total != 1 {
+		t.Fatalf("total=%d, want %d", env.Data.Total, 1)
 	}
-	got := env.Data[0]
+	if len(env.Data.Items) != 1 {
+		t.Fatalf("len(items)=%d, want %d", len(env.Data.Items), 1)
+	}
+	got := env.Data.Items[0]
 	if got.EpisodeID != "e1" || got.EpisodeNo != 2 || got.ShotID != "s1" || got.ShotSortIndex != 3 {
 		t.Fatalf("unexpected ids/no/sort: %#v", got)
 	}

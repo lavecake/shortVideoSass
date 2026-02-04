@@ -58,6 +58,7 @@ type SettingRepo interface {
 	ListActiveGenerationJobsBySettingID(ctx context.Context, requesterUserID string, projectID string, settingID string, limit *int32) ([]SettingGenerationJob, bool, bool, error)
 	ListImagesByGenerationJobID(ctx context.Context, requesterUserID string, projectID string, jobID string) ([]SettingImage, bool, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
+	CountImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool) (int64, bool, bool, error)
 	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
 	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, bool, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
@@ -381,6 +382,29 @@ func (s *SettingService) ListImages(ctx context.Context, userID string, projectI
 	}
 
 	return items, nil
+}
+
+func (s *SettingService) CountImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return 0, errors.New("setting_id is required")
+	}
+
+	total, projectOK, settingOK, err := s.repo.CountImages(ctx, userID, projectID, settingID, selected)
+	if err != nil {
+		return 0, err
+	}
+	if !projectOK {
+		return 0, errors.New("project not found")
+	}
+	if !settingOK {
+		return 0, errors.New("setting not found")
+	}
+	return total, nil
 }
 
 func (s *SettingService) AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (SettingImage, error) {

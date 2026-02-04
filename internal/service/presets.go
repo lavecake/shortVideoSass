@@ -35,10 +35,12 @@ var ProjectAspectRatioDisplay = map[string]string{
 // Project style presets (stored in DB as `style_code`).
 // Use stable codes for storage / API, and map to display names at the edge (UI, docs, etc.).
 const (
-	ProjectStyleCodeAnimeIsekai    = "anime_isekai"
-	ProjectStyleCodeFantasyCartoon = "fantasy_cartoon"
-	ProjectStyleCodeCNXianxia      = "cn_xianxia"
-	ProjectStyleCodeGC             = "gc"
+	ProjectStyleCodeAnimeIsekai    = "realistic"
+	ProjectStyleCodeFantasyCartoon = "3d"
+	ProjectStyleCodeCNXianxia      = "watercolor"
+	ProjectStyleCodeGC             = "comic"
+	ProjectStyleCodeGF             = "chinese_painting"
+	ProjectStyleCodeOil            = "oil_painting"
 )
 
 var ProjectStyleCodes = []string{
@@ -49,8 +51,10 @@ var ProjectStyleCodes = []string{
 }
 
 var ProjectStyleDisplay = map[string]string{
-	ProjectStyleCodeAnimeIsekai:    "日漫异世界风格",
-	ProjectStyleCodeFantasyCartoon: "奇幻卡通风格",
-	ProjectStyleCodeCNXianxia:      "国漫仙侠风格",
-	ProjectStyleCodeGC:             "GC风格",
+	ProjectStyleCodeAnimeIsekai:    "写实风格",
+	ProjectStyleCodeFantasyCartoon: "3D 渲染风格",
+	ProjectStyleCodeCNXianxia:      "水彩风格",
+	ProjectStyleCodeGC:             "漫画风格",
+	ProjectStyleCodeGF:             "国风/古风",
+	ProjectStyleCodeOil:            "油画风格",
 }

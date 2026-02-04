@@ -15,6 +15,7 @@ import (
 
 type ShotService interface {
 	ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
+	CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
 	CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error)
 	InsertRelativeByEpisode(ctx context.Context, userID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, error)
 	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
@@ -29,9 +30,12 @@ type ShotService interface {
 	ReplaceItems(ctx context.Context, userID string, projectID string, shotID string, itemSettingIDs []string) error
 	Delete(ctx context.Context, userID string, projectID string, shotID string) error
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
+	CountVideos(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	ListActiveVideoJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error)
 	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
+	CountImages(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error)
 	ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
@@ -141,6 +145,16 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	total, err := h.svc.CountByEpisode(r.Context(), userID, projectID, episodeID)
+	if err != nil {
+		if err.Error() == "project not found" || err.Error() == "episode not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+
 	out := make([]ShotDTO, 0, len(items))
 	for _, s := range items {
 		out = append(out, ShotDTO{
@@ -158,7 +172,7 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt:        s.UpdatedAt.Format(time.RFC3339),
 		})
 	}
-	response.OK(w, out)
+	response.OK(w, Paginated[ShotDTO]{Items: out, Total: total})
 }
 
 func (h *ShotHandler) CreateByEpisode(w http.ResponseWriter, r *http.Request) {
@@ -961,7 +975,8 @@ type ShotVideoDTO struct {
 }
 
 type ShotVideosAllDTO struct {
-	Videos         []ShotVideoDTO    `json:"videos"`
+	Items          []ShotVideoDTO    `json:"items"`
+	Total          int64             `json:"total"`
 	GeneratingJobs []ShotVideoJobDTO `json:"generating_jobs"`
 }
 
@@ -1028,6 +1043,21 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	total, err := h.svc.CountVideos(r.Context(), userID, projectID, shotID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
 	out := make([]ShotVideoDTO, 0, len(items))
 	for _, v := range items {
 		out = append(out, ShotVideoDTO{
@@ -1040,7 +1070,7 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if all == nil || !*all {
-		response.OK(w, out)
+		response.OK(w, Paginated[ShotVideoDTO]{Items: out, Total: total})
 		return
 	}
 
@@ -1076,7 +1106,7 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	response.OK(w, ShotVideosAllDTO{Videos: out, GeneratingJobs: outJobs})
+	response.OK(w, ShotVideosAllDTO{Items: out, Total: total, GeneratingJobs: outJobs})
 }
 
 type AdoptedShotVideoDTO struct {
@@ -1133,6 +1163,21 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 		}
 	}
 
+	total, err := h.svc.CountAdoptedVideosByProject(r.Context(), userID, projectID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
 	out := make([]AdoptedShotVideoDTO, 0, len(items))
 	for _, it := range items {
 		scenes := make([]SettingWithModelDTO, 0, len(it.Scenes))
@@ -1167,7 +1212,7 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 			},
 		})
 	}
-	response.OK(w, out)
+	response.OK(w, Paginated[AdoptedShotVideoDTO]{Items: out, Total: total})
 }
 
 type CreateShotImageJobRequest struct {
@@ -1361,7 +1406,8 @@ type ShotImageDTO struct {
 }
 
 type ShotImagesAllDTO struct {
-	Images         []ShotImageDTO    `json:"images"`
+	Items          []ShotImageDTO    `json:"items"`
+	Total          int64             `json:"total"`
 	GeneratingJobs []ShotImageJobDTO `json:"generating_jobs"`
 }
 
@@ -1428,6 +1474,21 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	total, err := h.svc.CountImages(r.Context(), userID, projectID, shotID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
 	out := make([]ShotImageDTO, 0, len(items))
 	for _, img := range items {
 		out = append(out, ShotImageDTO{
@@ -1441,7 +1502,7 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if all == nil || !*all {
-		response.OK(w, out)
+		response.OK(w, Paginated[ShotImageDTO]{Items: out, Total: total})
 		return
 	}
 
@@ -1499,7 +1560,7 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	response.OK(w, ShotImagesAllDTO{Images: out, GeneratingJobs: outJobs})
+	response.OK(w, ShotImagesAllDTO{Items: out, Total: total, GeneratingJobs: outJobs})
 }
 
 func (h *ShotHandler) DeleteImage(w http.ResponseWriter, r *http.Request) {

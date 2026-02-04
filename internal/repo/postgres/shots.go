@@ -247,6 +247,55 @@ WHERE e.id = $1::uuid
 	return out, true, true, rows.Err()
 }
 
+func (r *ShotRepo) CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string) (int64, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, false, nil
+		}
+		return 0, false, false, err
+	}
+
+	const qEpisodeOK = `
+SELECT 1
+FROM episodes e
+WHERE e.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qEpisodeOK, episodeID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, true, false, nil
+		}
+		return 0, true, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM shots s
+WHERE s.episode_id = $1::uuid
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, episodeID).Scan(&total); err != nil {
+		return 0, true, true, err
+	}
+	return total, true, true, nil
+}
+
 func (r *ShotRepo) CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (service.Shot, bool, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -1737,6 +1786,56 @@ ORDER BY sv.created_at DESC, sv.id ASC
 	return out, true, true, nil
 }
 
+func (r *ShotRepo) CountVideos(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, false, nil
+		}
+		return 0, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, true, false, nil
+		}
+		return 0, true, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM shot_videos sv
+WHERE sv.shot_id = $1::uuid
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, shotID).Scan(&total); err != nil {
+		return 0, true, true, err
+	}
+	return total, true, true, nil
+}
+
 func (r *ShotRepo) ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -1856,6 +1955,44 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 	}
 
 	return out, true, nil
+}
+
+func (r *ShotRepo) CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE e.project_id = $1::uuid
+  AND s.adopted_video_id IS NOT NULL
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, projectID).Scan(&total); err != nil {
+		return 0, true, err
+	}
+	return total, true, nil
 }
 
 func (r *ShotRepo) listScenesByShotIDs(ctx context.Context, projectID string, shotIDs []string) (map[string][]service.Setting, error) {
@@ -2158,6 +2295,56 @@ ORDER BY si.created_at DESC, si.id ASC
 		return nil, true, true, err
 	}
 	return out, true, true, nil
+}
+
+func (r *ShotRepo) CountImages(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, false, nil
+		}
+		return 0, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, true, false, nil
+		}
+		return 0, true, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM shot_images si
+WHERE si.shot_id = $1::uuid
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, shotID).Scan(&total); err != nil {
+		return 0, true, true, err
+	}
+	return total, true, true, nil
 }
 
 func (r *ShotRepo) ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, bool, bool, error) {

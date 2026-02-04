@@ -19,6 +19,7 @@ type settingServiceStub struct {
 	getJobFn         func(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
 	listJobImgsFn    func(ctx context.Context, userID string, projectID string, jobID string) ([]service.SettingImage, error)
 	listImagesFn     func(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
+	countImagesFn    func(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error)
 	listActiveJobsFn func(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error)
 	selectImagesFn   func(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
 	deleteImageFn    func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
@@ -65,6 +66,13 @@ func (s *settingServiceStub) ListImages(ctx context.Context, userID string, proj
 		return nil, nil
 	}
 	return s.listImagesFn(ctx, userID, projectID, settingID, selected, limit, offset)
+}
+
+func (s *settingServiceStub) CountImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
+	if s.countImagesFn == nil {
+		return 0, nil
+	}
+	return s.countImagesFn(ctx, userID, projectID, settingID, selected)
 }
 
 func (s *settingServiceStub) AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error) {
@@ -181,6 +189,15 @@ func TestListSettingImages_DefaultReturnsArray(t *testing.T) {
 				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
 			}, nil
 		},
+		countImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
+			if userID != "u1" || projectID != "p1" || settingID != "s1" {
+				t.Fatalf("CountImages args userID=%q projectID=%q settingID=%q", userID, projectID, settingID)
+			}
+			if selected != nil {
+				t.Fatalf("selected=%v, want nil", *selected)
+			}
+			return 1, nil
+		},
 	}
 	h := NewSettingHandler(svc)
 
@@ -196,18 +213,21 @@ func TestListSettingImages_DefaultReturnsArray(t *testing.T) {
 		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 	}
 
-	var env response.Envelope[[]SettingImageDTO]
+	var env response.Envelope[Paginated[SettingImageDTO]]
 	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if len(env.Data) != 1 {
-		t.Fatalf("len(data)=%d, want 1", len(env.Data))
+	if env.Data.Total != 1 {
+		t.Fatalf("total=%d, want 1", env.Data.Total)
 	}
-	if env.Data[0].ID != "i1" || env.Data[0].AssetID != "a1" || env.Data[0].URL == nil || *env.Data[0].URL != url1 {
-		t.Fatalf("unexpected image: %#v", env.Data[0])
+	if len(env.Data.Items) != 1 {
+		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
+	}
+	if env.Data.Items[0].ID != "i1" || env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
+		t.Fatalf("unexpected image: %#v", env.Data.Items[0])
 	}
 }
 
@@ -221,6 +241,9 @@ func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
 			return []service.SettingImage{
 				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
 			}, nil
+		},
+		countImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
+			return 1, nil
 		},
 		listActiveJobsFn: func(ctx context.Context, userID string, projectID string, settingID string, limit *int32) ([]service.SettingGenerationJob, error) {
 			if userID != "u1" || projectID != "p1" || settingID != "s1" {
@@ -260,8 +283,11 @@ func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if len(env.Data.Images) != 1 {
-		t.Fatalf("len(images)=%d, want 1", len(env.Data.Images))
+	if env.Data.Total != 1 {
+		t.Fatalf("total=%d, want 1", env.Data.Total)
+	}
+	if len(env.Data.Items) != 1 {
+		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
 	}
 	if len(env.Data.GeneratingJobs) != 1 {
 		t.Fatalf("len(generating_jobs)=%d, want 1", len(env.Data.GeneratingJobs))

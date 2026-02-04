@@ -25,6 +25,7 @@ type Shot struct {
 
 type ShotRepo interface {
 	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
+	CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string) (int64, bool, bool, error)
 	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, bool, bool, error)
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
@@ -39,8 +40,11 @@ type ShotRepo interface {
 	Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error)
 	InsertRelativeByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (Shot, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
+	CountVideos(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
 	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
+	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
+	CountImages(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
 	ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotImageJob, bool, bool, error)
 	ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, bool, bool, error)
 	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
@@ -182,6 +186,29 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	return items, nil
 }
 
+func (s *ShotService) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+	episodeID = strings.TrimSpace(episodeID)
+	if episodeID == "" {
+		return 0, errors.New("episode_id is required")
+	}
+
+	total, projectOK, episodeOK, err := s.repo.CountByEpisode(ctx, userID, projectID, episodeID)
+	if err != nil {
+		return 0, err
+	}
+	if !projectOK {
+		return 0, errors.New("project not found")
+	}
+	if !episodeOK {
+		return 0, errors.New("episode not found")
+	}
+	return total, nil
+}
+
 func (s *ShotService) CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (Shot, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
@@ -221,6 +248,68 @@ func (s *ShotService) CreateByEpisode(ctx context.Context, userID string, projec
 		}
 	}
 	return out, nil
+}
+
+func (s *ShotService) CountVideos(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return 0, errors.New("shot_id is required")
+	}
+
+	total, projectOK, shotOK, err := s.repo.CountVideos(ctx, userID, projectID, shotID)
+	if err != nil {
+		return 0, err
+	}
+	if !projectOK {
+		return 0, errors.New("project not found")
+	}
+	if !shotOK {
+		return 0, errors.New("shot not found")
+	}
+	return total, nil
+}
+
+func (s *ShotService) CountImages(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return 0, errors.New("shot_id is required")
+	}
+
+	total, projectOK, shotOK, err := s.repo.CountImages(ctx, userID, projectID, shotID)
+	if err != nil {
+		return 0, err
+	}
+	if !projectOK {
+		return 0, errors.New("project not found")
+	}
+	if !shotOK {
+		return 0, errors.New("shot not found")
+	}
+	return total, nil
+}
+
+func (s *ShotService) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+
+	total, ok, err := s.repo.CountAdoptedVideosByProject(ctx, userID, projectID)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, errors.New("project not found")
+	}
+	return total, nil
 }
 
 func (s *ShotService) UpdateDescription(ctx context.Context, userID string, projectID string, shotID string, description *string) (Shot, error) {
