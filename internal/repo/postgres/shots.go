@@ -2438,6 +2438,14 @@ ORDER BY si.created_at ASC, si.id ASC
 }
 
 func (r *ShotRepo) Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -2455,25 +2463,37 @@ WHERE p.id = $2
   )
 `
 	var ok int
-	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, false, false, nil
 		}
 		return false, false, false, err
 	}
 
-	const qShotOK = `
-SELECT 1
+	const qShot = `
+SELECT s.episode_id::text
 FROM shots s
 JOIN episodes e ON e.id = s.episode_id
 WHERE s.id = $1::uuid
   AND e.project_id = $2::uuid
+FOR UPDATE
 `
-	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+	var episodeID string
+	if err := tx.QueryRow(ctx, qShot, shotID, projectID).Scan(&episodeID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, false, false, nil
 		}
 		return true, false, false, err
+	}
+
+	const qEpisodeLock = `
+SELECT 1
+FROM episodes e
+WHERE e.id = $1::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qEpisodeLock, episodeID).Scan(&ok); err != nil {
+		return true, true, false, err
 	}
 
 	const qDelete = `
@@ -2484,11 +2504,70 @@ WHERE s.id = $1::uuid
   AND e.project_id = $2::uuid
 RETURNING 1
 `
-	if err := r.pool.QueryRow(ctx, qDelete, shotID, projectID).Scan(&ok); err != nil {
+	if err := tx.QueryRow(ctx, qDelete, shotID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, true, false, nil
 		}
 		return true, true, false, err
+	}
+
+	// Keep sort_index continuous after deletion (1..N within the episode), while preserving
+	// the existing order (sort_index, created_at).
+	//
+	// Note: UNIQUE (episode_id, sort_index) is enforced immediately, so we first shift all
+	// existing sort_index values by a large offset to avoid transient uniqueness violations.
+	const qMaxSortIndex = `
+SELECT COALESCE(MAX(s.sort_index), 0)
+FROM shots s
+WHERE s.episode_id = $1::uuid
+`
+	var maxSortIndex int64
+	if err := tx.QueryRow(ctx, qMaxSortIndex, episodeID).Scan(&maxSortIndex); err != nil {
+		return true, true, true, err
+	}
+
+	const maxInt32 = int64(2147483647)
+	offset := maxSortIndex + 1000
+	if offset <= maxSortIndex {
+		offset = maxSortIndex + 1
+	}
+	if offset <= 0 || offset > maxInt32 {
+		return true, true, true, errors.New("sort_index overflow")
+	}
+	offsetInt := int32(offset)
+
+	const qShiftUp = `
+UPDATE shots
+SET sort_index = sort_index + $2::int,
+    shot_no = sort_index + $2::int,
+    updated_at = now()
+WHERE episode_id = $1::uuid
+`
+	if _, err := tx.Exec(ctx, qShiftUp, episodeID, offsetInt); err != nil {
+		return true, true, true, err
+	}
+
+	const qCompress = `
+WITH ord AS (
+  SELECT
+    s.id,
+    row_number() OVER (ORDER BY s.sort_index ASC, s.created_at ASC) AS ord
+  FROM shots s
+  WHERE s.episode_id = $1::uuid
+)
+UPDATE shots s
+SET sort_index = ord.ord::int,
+    shot_no = ord.ord::int,
+    updated_at = now()
+FROM ord
+WHERE s.id = ord.id
+`
+	if _, err := tx.Exec(ctx, qCompress, episodeID); err != nil {
+		return true, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return true, true, true, err
 	}
 
 	return true, true, true, nil
