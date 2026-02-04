@@ -26,7 +26,7 @@ type ProjectService interface {
 	UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, error)
 	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
 
-	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32) error
+	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error
 }
 
 type ProjectHandler struct {
@@ -326,6 +326,7 @@ func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request)
 type ParseScriptItem struct {
 	URL       string `json:"url"`
 	EpisodeNo *int32 `json:"episode_no"`
+	StyleCode string `json:"style_code,omitempty"`
 }
 
 type ParseScriptRequest []ParseScriptItem
@@ -364,7 +365,7 @@ func (h *ProjectHandler) Parse(w http.ResponseWriter, r *http.Request) {
 			episodeNo = *item.EpisodeNo
 		}
 
-		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, episodeNo); err != nil {
+		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, episodeNo, item.StyleCode); err != nil {
 			response.Err(w, http.StatusInternalServerError, "internal_error", fmt.Sprintf("index %d: %v", i, err))
 			return
 		}
