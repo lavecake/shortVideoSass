@@ -191,6 +191,10 @@ WHERE e.id = $1::uuid
 	  s.description,
 	  s.cover,
 	  s.status::text,
+	  s.duration,
+	  s.prompt_video,
+	  s.prompt_first_frame,
+	  s.prompt_last_frame,
 	  s.created_at,
 	  s.updated_at
 	FROM shots s
@@ -226,6 +230,10 @@ WHERE e.id = $1::uuid
 			&s.Description,
 			&s.Cover,
 			&s.Status,
+			&s.Duration,
+			&s.PromptVideo,
+			&s.PromptFirstFrame,
+			&s.PromptLastFrame,
 			&createdAt,
 			&updatedAt,
 		); err != nil {
@@ -239,7 +247,7 @@ WHERE e.id = $1::uuid
 	return out, true, true, rows.Err()
 }
 
-func (r *ShotRepo) CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string) (service.Shot, bool, bool, error) {
+func (r *ShotRepo) CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (service.Shot, bool, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return service.Shot{}, false, false, err
@@ -317,19 +325,23 @@ WHERE s.episode_id = $1::uuid
 
 	shotNo := next
 	const qInsert = `
-INSERT INTO shots (episode_id, sort_index, shot_no, description)
-VALUES ($1::uuid, $2::int, $3::int, nullif($4::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, created_at, updated_at
+INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
+VALUES ($1::uuid, $2::int, $3::int, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
 `
 	var out service.Shot
 	var createdAt, updatedAt time.Time
-	if err := tx.QueryRow(ctx, qInsert, episodeID, next, &shotNo, description).Scan(
+	if err := tx.QueryRow(ctx, qInsert, episodeID, next, &shotNo, description, duration, promptVideo, promptFirstFrame, promptLastFrame).Scan(
 		&out.ID,
 		&out.SortIndex,
 		&out.ShotNo,
 		&out.Description,
 		&out.Cover,
 		&out.Status,
+		&out.Duration,
+		&out.PromptVideo,
+		&out.PromptFirstFrame,
+		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
@@ -555,6 +567,10 @@ WHERE p.id = $2
 	  s.description,
 	  s.cover,
 	  s.status::text,
+	  s.duration,
+	  s.prompt_video,
+	  s.prompt_first_frame,
+	  s.prompt_last_frame,
 	  s.adopted_video_id::text,
 	  av.id::text,
 	  av.asset_id::text,
@@ -584,6 +600,10 @@ WHERE p.id = $2
 		&shot.Description,
 		&shot.Cover,
 		&shot.Status,
+		&shot.Duration,
+		&shot.PromptVideo,
+		&shot.PromptFirstFrame,
+		&shot.PromptLastFrame,
 		&shot.AdoptedVideoID,
 		&adoptedVideoRowID,
 		&adoptedVideoAssetID,
@@ -831,6 +851,10 @@ RETURNING
   s.description,
   s.cover,
   s.status::text,
+  s.duration,
+  s.prompt_video,
+  s.prompt_first_frame,
+  s.prompt_last_frame,
   s.created_at,
   s.updated_at
 `
@@ -844,6 +868,10 @@ RETURNING
 		&out.Description,
 		&out.Cover,
 		&out.Status,
+		&out.Duration,
+		&out.PromptVideo,
+		&out.PromptFirstFrame,
+		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
@@ -905,6 +933,10 @@ RETURNING
   s.description,
   s.cover,
   s.status::text,
+  s.duration,
+  s.prompt_video,
+  s.prompt_first_frame,
+  s.prompt_last_frame,
   s.created_at,
   s.updated_at
 `
@@ -918,6 +950,10 @@ RETURNING
 		&out.Description,
 		&out.Cover,
 		&out.Status,
+		&out.Duration,
+		&out.PromptVideo,
+		&out.PromptFirstFrame,
+		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
@@ -3182,21 +3218,25 @@ WHERE j.id = $1::uuid
 	return job, true, true, true, nil
 }
 
-func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string) (service.Shot, error) {
+func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (service.Shot, error) {
 	const qInsert = `
-INSERT INTO shots (episode_id, sort_index, shot_no, description)
-VALUES ($1::uuid, $2, $3, nullif($4::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, created_at, updated_at
+INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
+VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
 `
 	var s service.Shot
 	var createdAt, updatedAt time.Time
-	if err := r.pool.QueryRow(ctx, qInsert, episodeID, sortIndex, shotNo, description).Scan(
+	if err := r.pool.QueryRow(ctx, qInsert, episodeID, sortIndex, shotNo, description, duration, promptVideo, promptFirstFrame, promptLastFrame).Scan(
 		&s.ID,
 		&s.SortIndex,
 		&s.ShotNo,
 		&s.Description,
 		&s.Cover,
 		&s.Status,
+		&s.Duration,
+		&s.PromptVideo,
+		&s.PromptFirstFrame,
+		&s.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
