@@ -48,6 +48,8 @@ var ProjectStyleCodes = []string{
 	ProjectStyleCodeFantasyCartoon,
 	ProjectStyleCodeCNXianxia,
 	ProjectStyleCodeGC,
+	ProjectStyleCodeGF,
+	ProjectStyleCodeOil,
 }
 
 var ProjectStyleDisplay = map[string]string{
