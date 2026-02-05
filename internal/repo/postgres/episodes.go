@@ -169,8 +169,6 @@ RETURNING 1
 	return true, true, true, nil
 }
 
-
-
 func (r *EpisodeRepo) Create(ctx context.Context, projectID string, episodeNo int32, title *string) (service.Episode, error) {
 	const qInsert = `
 INSERT INTO episodes (project_id, episode_no, title)
@@ -189,4 +187,21 @@ RETURNING id::text, episode_no, title, created_at
 	}
 	e.CreatedAt = createdAt
 	return e, nil
+}
+
+// EnsureCreated creates an episode if it doesn't exist.
+func (r *EpisodeRepo) EnsureCreated(ctx context.Context, projectID string, episodeID string) error {
+	const qInsert = `
+INSERT INTO episodes (id, project_id, episode_no, title)
+VALUES ($1::uuid, $2::uuid, 
+    (SELECT COALESCE(MAX(episode_no), 0) + 1 FROM episodes WHERE project_id = $2::uuid), 
+    'Episode ' || (SELECT COALESCE(MAX(episode_no), 0) + 1 FROM episodes WHERE project_id = $2::uuid)::text
+)
+ON CONFLICT (id) DO NOTHING
+`
+	_, err := r.pool.Exec(ctx, qInsert, episodeID, projectID)
+	if err != nil {
+		return fmt.Errorf("ensure episode created: %w", err)
+	}
+	return nil
 }

@@ -32,6 +32,16 @@ type ProjectTeamMember struct {
 	CreatedAt time.Time
 }
 
+type ParseJob struct {
+	ID        string
+	ProjectID string
+	ScriptURL string
+	EpisodeID string
+	StyleCode string
+	Status    string
+	CreatedAt time.Time
+}
+
 type ProjectRepo interface {
 	ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]Project, error)
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (Project, error)
@@ -44,6 +54,12 @@ type ProjectRepo interface {
 	AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (ProjectTeamMember, bool, error)
 	UpdateTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string, name *string, remark *string) (ProjectTeamMember, bool, bool, error)
 	DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error)
+
+	CreateParseJob(ctx context.Context, projectID, scriptURL string, episodeID string, styleCode string) (ParseJob, error)
+	GetQueuedParseJobs(ctx context.Context, limit int) ([]ParseJob, error)
+	UpdateParseJobStatus(ctx context.Context, jobID string, status string, errMsg *string) error
+	GetParseJob(ctx context.Context, jobID string) (ParseJob, bool, error)
+	GetProjectOwnerID(ctx context.Context, projectID string) (string, error)
 }
 
 type ProjectService struct {
@@ -341,13 +357,13 @@ func (s *ProjectService) UpdateTeamMember(ctx context.Context, userID string, pr
 	return item, nil
 }
 
-func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error {
+func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeID string, styleCode string) error {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return errors.New("project_id is required")
 	}
-	if episodeNo <= 0 {
-		return errors.New("episode_no must be > 0")
+	if episodeID == "" {
+		return errors.New("episode_id is required")
 	}
 
 	start := time.Now()
@@ -355,7 +371,7 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		"parse script started",
 		"user_id", strings.TrimSpace(userID),
 		"project_id", projectID,
-		"episode_no", episodeNo,
+		"episode_id", episodeID,
 		"style_code", styleCode,
 		"script_url", redactURLForLog(scriptURL),
 	)
@@ -371,22 +387,21 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		return errors.New("project not found or permission denied")
 	}
 
-	// 1. Call AI Service
-	aiStyle := styleCode
-	if aiStyle == "" {
-		aiStyle = "anime"
-	}
-	resp, err := s.ai.ProcessScriptFromURL(ctx, scriptURL, aiStyle)
+	// 1. Create Parse Job
+	_, err = s.repo.CreateParseJob(ctx, projectID, scriptURL, episodeID, styleCode)
 	if err != nil {
-		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-		slog.Error("parse script failed", "stage", "ai_process", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
-		return fmt.Errorf("ai process: %w", err)
+		slog.Error("parse script failed", "stage", "create_job", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
+		return fmt.Errorf("create job: %w", err)
 	}
+	slog.Info("parse script scheduled", "project_id", projectID, "job_id", "TODO", "took_ms", time.Since(start).Milliseconds())
+	return nil
+}
+
+func (s *ProjectService) processParseResult(ctx context.Context, userID string, projectID string, episodeID string, resp *ai.ProcessResponse) error {
+	start := time.Now()
 
 	// 2. Save Entities (Settings)
-	// Map from AI Entity ID (e.g. CHAR_001) to Database UUID
 	entityIDMap := make(map[string]string)
-
 	for key, ent := range resp.Entities {
 		var settingType string
 		switch strings.ToLower(ent.Type) {
@@ -397,19 +412,12 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		case "prop", "item":
 			settingType = "item"
 		default:
-			// Skip unknown types or map to item?
 			continue
 		}
 
-		// Use the AI name as the unique key for upsert (ProjectID + Type + Name)
-		// Assuming ent.Name is populated.
-
-		// Prompt?
 		var prompt *string
 		if resp.Prompts != nil {
 			if p, ok := resp.Prompts.Entities[key]; ok {
-				// Construct a prompt string from asset prompts + identity
-				// User Request: generation_prompt field only saves the first data of the asset_prompts list.
 				if len(p.AssetPrompts) > 0 {
 					first := p.AssetPrompts[0]
 					if first != "" {
@@ -428,81 +436,25 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		entityIDMap[key] = sEnt.ID
 	}
 
-	// 3. Create Episode
-	// We assume EpisodeNo is passed from request
-	ep, err := s.episodeRepo.Create(ctx, projectID, episodeNo, nil)
-	if err != nil {
-		// If duplicate episode no, maybe fetch existing?
-		// For MVP, if it fails, we might error out or we should perhaps List and Get.
-		// Since simple Create might fail on unique constraint.
-		// For now, let's assume clean slate or we can ignore unique error if we find it.
-		// Better: List matching episode or handle error.
-		// Let's defer to a simple implementation: try create, if error, list and pick first.
-
-		// Attempt to list to see if it exists
-		existing, ok, listErr := s.episodeRepo.ListByProject(ctx, userID, projectID, nil, nil)
-		if listErr == nil && ok && len(existing) > 0 {
-			// Use the first one or find episode matching No
-			found := false
-			for _, e := range existing {
-				if e.EpisodeNo == episodeNo {
-					ep = e
-					found = true
-					break
-				}
-			}
-			if !found {
-				// Should have been created? return original error
-				_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-				slog.Error("parse script failed", "stage", "create_episode", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
-				return fmt.Errorf("create episode: %w", err)
-			}
-		} else {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "create_episode", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("create episode: %w", err)
-		}
+	// 3. Upsert Episode
+	if err := s.episodeRepo.EnsureCreated(ctx, projectID, episodeID); err != nil {
+		slog.Error("parse script failed", "stage", "ensure_episode", "project_id", projectID, "episode_id", episodeID, "err", err)
+		return fmt.Errorf("ensure episode: %w", err)
 	}
 
-	// 4. Save Shots
-	// 4.1. Clean up existing shots for this episode to avoid collision on re-parse
-	if err := s.shotRepo.DeleteByEpisodeID(ctx, ep.ID); err != nil {
-		_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-		slog.Error("parse script failed", "stage", "cleanup_shots", "project_id", projectID, "episode_id", ep.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
-		return fmt.Errorf("cleanup shots: %w", err)
+	// 4. Delete existing shots for this episode
+	if err := s.shotRepo.DeleteByEpisodeID(ctx, projectID, episodeID); err != nil {
+		slog.Error("parse script failed", "stage", "delete_shots", "project_id", projectID, "episode_id", episodeID, "err", err)
+		return fmt.Errorf("delete shots: %w", err)
 	}
 
-	// Loop through shots
+	// 5. Create Shots
 	for _, shot := range resp.Shots {
-		sceneSettingIDs := make([]string, 0, 2)
-		characterSettingIDs := make([]string, 0, 2)
-		itemSettingIDs := make([]string, 0, 2)
-
-		// Find entity refs
-		for _, refKey := range shot.EntityRefs {
-			if dbID, ok := entityIDMap[refKey]; ok {
-				if ent, ok := resp.Entities[refKey]; ok {
-					switch strings.ToLower(ent.Type) {
-					case "scene":
-						sceneSettingIDs = append(sceneSettingIDs, dbID)
-					case "character":
-						characterSettingIDs = append(characterSettingIDs, dbID)
-					case "prop", "item":
-						itemSettingIDs = append(itemSettingIDs, dbID)
-					}
-				}
-			}
-		}
-
-		// Look up prompts if available
-		var duration *float64
 		var promptVideo, promptFirstFrame, promptLastFrame *string
+		var duration *float64
 
 		if resp.Prompts != nil && resp.Prompts.Shots != nil {
 			if p, ok := resp.Prompts.Shots[shot.ID]; ok {
-				d := p.Duration
-				duration = &d
-
 				if p.VideoPrompt != "" {
 					promptVideo = &p.VideoPrompt
 				}
@@ -512,13 +464,12 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 				if p.LastFrame != "" {
 					promptLastFrame = &p.LastFrame
 				}
-			} else {
-				// Fallback: use duration from shot if available (ParseScript response also has duration in shot object)
-				d := shot.Duration
+				d := p.Duration
 				duration = &d
 			}
-		} else {
-			// Fallback: use duration from shot
+		}
+
+		if duration == nil {
 			d := shot.Duration
 			duration = &d
 		}
@@ -528,49 +479,46 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 			desc += "\n\nDialogue: " + shot.Dialogue
 		}
 
-		created, err := s.shotRepo.Create(ctx, ep.ID, int32(shot.Sequence), nil, &desc, duration, promptVideo, promptFirstFrame, promptLastFrame)
+		// Use s.shotRepo.Create (Line 58 in service/shots.go)
+		created, err := s.shotRepo.Create(ctx, episodeID, int32(shot.Sequence), nil, &desc, duration, promptVideo, promptFirstFrame, promptLastFrame)
 		if err != nil {
 			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", ep.ID, "shot_seq", shot.Sequence, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("create shot %d: %w", shot.Sequence, err)
+			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", episodeID, "shot_id", shot.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
+			return fmt.Errorf("create shot %s: %w", shot.ID, err)
 		}
 
-		// Attach scenes (0..n) for this shot.
-		if _, _, err := s.shotRepo.ReplaceScenes(ctx, userID, projectID, created.ID, sceneSettingIDs); err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "attach_shot_scenes", "project_id", projectID, "episode_id", ep.ID, "shot_id", created.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("attach shot scenes %d: %w", shot.Sequence, err)
+		// Link Entities
+		var sceneIDs []string
+		var charIDs []string
+		var itemIDs []string
+
+		for _, ref := range shot.EntityRefs {
+			if dbID, ok := entityIDMap[ref]; ok {
+				if ent, ok := resp.Entities[ref]; ok {
+					switch strings.ToLower(ent.Type) {
+					case "character":
+						charIDs = append(charIDs, dbID)
+					case "scene":
+						sceneIDs = append(sceneIDs, dbID)
+					case "prop", "item":
+						itemIDs = append(itemIDs, dbID)
+					}
+				}
+			}
 		}
 
-		// Attach characters (0..n) for this shot.
-		if _, _, err := s.shotRepo.ReplaceCharacters(ctx, userID, projectID, created.ID, characterSettingIDs); err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "attach_shot_characters", "project_id", projectID, "episode_id", ep.ID, "shot_id", created.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("attach shot characters %d: %w", shot.Sequence, err)
+		if len(sceneIDs) > 0 {
+			_, _, _ = s.shotRepo.ReplaceScenes(ctx, userID, projectID, created.ID, sceneIDs)
 		}
-
-		// Attach items (0..n) for this shot.
-		if _, _, err := s.shotRepo.ReplaceItems(ctx, userID, projectID, created.ID, itemSettingIDs); err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "attach_shot_items", "project_id", projectID, "episode_id", ep.ID, "shot_id", created.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("attach shot items %d: %w", shot.Sequence, err)
+		if len(charIDs) > 0 {
+			_, _, _ = s.shotRepo.ReplaceCharacters(ctx, userID, projectID, created.ID, charIDs)
+		}
+		if len(itemIDs) > 0 {
+			_, _, _ = s.shotRepo.ReplaceItems(ctx, userID, projectID, created.ID, itemIDs)
 		}
 	}
 
-	if err := s.repo.UpdateScriptStatus(ctx, userID, projectID, "parsed"); err != nil {
-		// Just log error? MVP: return error but the parsing effectively succeeded.
-		slog.Error("parse script status update failed", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
-		return fmt.Errorf("update status: %w", err)
-	}
-
-	slog.Info(
-		"parse script done",
-		"project_id", projectID,
-		"episode_id", ep.ID,
-		"entities", len(resp.Entities),
-		"shots", len(resp.Shots),
-		"took_ms", time.Since(start).Milliseconds(),
-	)
+	slog.Info("parse script callback processed", "project_id", projectID, "episode_id", episodeID, "shots_count", len(resp.Shots), "took_ms", time.Since(start).Milliseconds())
 	return nil
 }
 
@@ -586,4 +534,89 @@ func redactURLForLog(raw string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
+}
+
+func (s *ProjectService) ProcessPendingParseJobs(ctx context.Context, callbackBaseURL string) error {
+	jobs, err := s.repo.GetQueuedParseJobs(ctx, 10) // batch size 10
+	if err != nil {
+		return err
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+
+	for _, job := range jobs {
+		// Update to running
+		if err := s.repo.UpdateParseJobStatus(ctx, job.ID, "running", nil); err != nil {
+			slog.Error("failed to update job status running", "job_id", job.ID, "err", err)
+			continue
+		}
+
+		// Call AI
+		req := ai.ProcessAsyncRequest{
+			Text:              job.ScriptURL,
+			EpisodeTitle:      job.EpisodeID, // Use EpisodeID as title/identifier
+			Genre:             job.StyleCode,
+			ShotStyle:         "faithful",
+			LLMProvider:       "openrouter",
+			ThinkingLevel:     "minimal",
+			IncludePrompts:    true,
+			IncludeViewerJSON: false,
+			TaskID:            job.ID,
+			CallbackURL:       callbackBaseURL + "/api/v1/projects/parse/callback",
+		}
+		if req.Genre == "" {
+			req.Genre = "anime"
+		}
+
+		if err := s.ai.ProcessScriptAsync(ctx, req); err != nil {
+			msg := err.Error()
+			_ = s.repo.UpdateParseJobStatus(ctx, job.ID, "failed", &msg)
+			slog.Error("failed to call ai async", "job_id", job.ID, "err", err)
+			continue
+		}
+	}
+	return nil
+}
+
+func (s *ProjectService) HandleParseCallback(ctx context.Context, taskID string, status string, errMsg string, result *ai.ProcessResponse) error {
+	job, ok, err := s.repo.GetParseJob(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("job not found: %s", taskID)
+	}
+
+	if status != "completed" && status != "succeeded" {
+		msg := errMsg
+		if msg == "" {
+			msg = fmt.Sprintf("ai reported status: %s", status)
+		}
+		// Mark failed.
+		return s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
+	}
+
+	// Process result
+	ownerID, err := s.repo.GetProjectOwnerID(ctx, job.ProjectID)
+	if err != nil {
+		msg := fmt.Sprintf("failed to get project owner: %v", err)
+		_ = s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
+		return err
+	}
+
+	// We must parse the result even if result is nil?
+	// If status succeeded, result should be present.
+	if result == nil {
+		msg := "succeeded but result is nil"
+		_ = s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
+		return errors.New(msg)
+	}
+
+	if err := s.processParseResult(ctx, ownerID, job.ProjectID, job.EpisodeID, result); err != nil {
+		msg := err.Error()
+		return s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
+	}
+
+	return s.repo.UpdateParseJobStatus(ctx, taskID, "succeeded", nil)
 }

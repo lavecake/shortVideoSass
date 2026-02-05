@@ -9,6 +9,20 @@ type ProcessRequest struct {
 	IncludePrompts bool   `json:"include_prompts"`      // default: true
 }
 
+// ProcessAsyncRequest represents the payload for calling POST /api/v1/process/async
+type ProcessAsyncRequest struct {
+	Text              string `json:"text"`
+	EpisodeTitle      string `json:"episode_title"`
+	Genre             string `json:"genre"`
+	ShotStyle         string `json:"shot_style"`
+	LLMProvider       string `json:"llm_provider"`
+	ThinkingLevel     string `json:"thinking_level"`
+	IncludePrompts    bool   `json:"include_prompts"`
+	IncludeViewerJSON bool   `json:"include_viewer_json"`
+	TaskID            string `json:"task_id"`
+	CallbackURL       string `json:"callback_url"`
+}
+
 // ProcessResponse represents the full response from the AI service.
 type ProcessResponse struct {
 	RunID      string                 `json:"run_id"`

@@ -63,6 +63,8 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.PatchTeamMember)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.DeleteTeamMember)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/parse", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Parse)))
+	// Callback endpoint (no auth required, or separate secret auth)
+	mux.HandleFunc("POST "+apiV1Prefix+"/projects/parse/callback", projectHandler.ParseCallback)
 
 	// - Settings:             /api/v1/projects/{projectId}/settings
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/settings", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.List)))

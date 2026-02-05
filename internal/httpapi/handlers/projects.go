@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"inspoflow/internal/httpapi/middleware"
 	"inspoflow/internal/httpapi/response"
+	"inspoflow/internal/pkg/ai"
 	"inspoflow/internal/service"
 )
 
@@ -26,7 +28,8 @@ type ProjectService interface {
 	UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, error)
 	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
 
-	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error
+	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeID string, styleCode string) error
+	HandleParseCallback(ctx context.Context, taskID string, status string, errMsg string, result *ai.ProcessResponse) error
 }
 
 type ProjectHandler struct {
@@ -38,14 +41,13 @@ func NewProjectHandler(svc ProjectService) *ProjectHandler {
 }
 
 type ProjectDTO struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	AspectRatio  string  `json:"aspect_ratio"`
-	StyleCode    string  `json:"style_code,omitempty"`
-	CoverURL     *string `json:"cover_url,omitempty"`
-	ScriptStatus string  `json:"script_status"`
-	CreatedAt    string  `json:"created_at"`
-	UpdatedAt    string  `json:"updated_at"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AspectRatio string  `json:"aspect_ratio"`
+	StyleCode   string  `json:"style_code,omitempty"`
+	CoverURL    *string `json:"cover_url,omitempty"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 }
 
 func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -325,8 +327,8 @@ func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request)
 
 type ParseScriptItem struct {
 	URL       string `json:"url"`
-	EpisodeNo *int32 `json:"episode_no"`
-	StyleCode string `json:"style_code,omitempty"`
+	EpisodeID string `json:"episode_id"`
+	StyleCode string `json:"style_code"`
 }
 
 type ParseScriptRequest []ParseScriptItem
@@ -360,12 +362,12 @@ func (h *ProjectHandler) Parse(w http.ResponseWriter, r *http.Request) {
 			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: url is required", i))
 			return
 		}
-		episodeNo := int32(1)
-		if item.EpisodeNo != nil && *item.EpisodeNo > 0 {
-			episodeNo = *item.EpisodeNo
+		if item.EpisodeID == "" {
+			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: episode_id is required", i))
+			return
 		}
 
-		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, episodeNo, item.StyleCode); err != nil {
+		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, item.EpisodeID, item.StyleCode); err != nil {
 			response.Err(w, http.StatusInternalServerError, "internal_error", fmt.Sprintf("index %d: %v", i, err))
 			return
 		}
@@ -397,14 +399,13 @@ func mapProjects(items []service.Project) []ProjectDTO {
 
 func mapProject(p service.Project) ProjectDTO {
 	return ProjectDTO{
-		ID:           p.ID,
-		Name:         p.Name,
-		AspectRatio:  p.AspectRatio,
-		StyleCode:    p.StyleCode,
-		CoverURL:     p.CoverURL,
-		ScriptStatus: p.ScriptStatus,
-		CreatedAt:    p.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:    p.UpdatedAt.Format(time.RFC3339),
+		ID:          p.ID,
+		Name:        p.Name,
+		AspectRatio: p.AspectRatio,
+		StyleCode:   p.StyleCode,
+		CoverURL:    p.CoverURL,
+		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
@@ -441,4 +442,32 @@ func parseLimitOffset(r *http.Request) (limit *int32, offset *int32, err error) 
 	}
 
 	return limit, offset, nil
+}
+
+type ParseCallbackRequest struct {
+	TaskID string              `json:"task_id"`
+	Status string              `json:"status"`
+	Error  string              `json:"error"`
+	Result *ai.ProcessResponse `json:"result"`
+}
+
+func (h *ProjectHandler) ParseCallback(w http.ResponseWriter, r *http.Request) {
+	var req ParseCallbackRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "invalid_json", "Invalid JSON body")
+		return
+	}
+
+	if req.TaskID == "" {
+		response.Err(w, http.StatusBadRequest, "invalid_request", "task_id is required")
+		return
+	}
+
+	if err := h.svc.HandleParseCallback(r.Context(), req.TaskID, req.Status, req.Error, req.Result); err != nil {
+		slog.Error("parse callback failed", "task_id", req.TaskID, "err", err)
+		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+
+	response.OK(w, map[string]string{"status": "received"})
 }

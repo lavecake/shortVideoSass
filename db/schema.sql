@@ -1042,3 +1042,13 @@ COMMENT ON COLUMN shots.duration IS 'Video duration in seconds';
 COMMENT ON COLUMN shots.prompt_video IS 'AI prompt for video generation';
 COMMENT ON COLUMN shots.prompt_first_frame IS 'AI prompt for first frame generation';
 COMMENT ON COLUMN shots.prompt_last_frame IS 'AI prompt for last frame generation';
+
+ALTER TABLE project_parse_jobs
+  ADD COLUMN IF NOT EXISTS script_url text,
+  ADD COLUMN IF NOT EXISTS episode_id uuid,
+  ADD COLUMN IF NOT EXISTS style_code text,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+
+COMMENT ON COLUMN project_parse_jobs.script_url IS 'Script file URL';
+COMMENT ON COLUMN project_parse_jobs.episode_id IS 'Target Episode ID';
+COMMENT ON COLUMN project_parse_jobs.style_code IS 'Style code (e.g. anime)';

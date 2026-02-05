@@ -539,6 +539,54 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/projects/{projectId}/parse:
+    post:
+      tags: [Projects]
+      summary: Parse script from URL
+      description: |
+        Parses a script file from a URL.
+        Supports batch processing (list of items).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParseScriptRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+        "400":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/parse/callback:
+    post:
+      tags: [Projects]
+      summary: Script processing callback
+      description: Internal callback from AI service.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParseCallbackRequest"
+      responses:
+        "200":
+          description: OK
+
   /api/v1/projects/{projectId}/team-members:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -672,31 +720,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  /api/v1/projects/{projectId}/parse:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-    post:
-      tags: [Projects]
-      summary: Parse script into project structured data
-      description: |
-        Calls AI service to parse a script (from a URL) into characters, scenes, props, episodes, and shots.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ParseScriptRequest"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EnvelopeOk"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/settings:
     parameters:
@@ -3356,10 +3379,9 @@ components:
         url:
           type: string
           description: Script text file URL (e.g. from /common/upload).
-        episode_no:
-          type: integer
-          description: Episode number to parse into (default 1).
-          minimum: 1
+        episode_id:
+          type: string
+          description: Episode ID (UUID) to parse into.
           nullable: true
         style_code:
           type: string
@@ -3810,17 +3832,27 @@ components:
           type: string
           nullable: true
 
+
     PolishSimpleRequest:
       type: object
       required: [description]
       properties:
         description:
           type: string
-          example: "A brave female general in silver armor"
-        style_code:
+          description: Polish instruction
+
+    ParseCallbackRequest:
+      type: object
+      required: [task_id, status]
+      properties:
+        task_id:
           type: string
-          description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
-          example: "anime"
+        status:
+          type: string
+        error:
+          type: string
+        result:
+          type: object
 
     PolishStoryboardRequest:
       type: object

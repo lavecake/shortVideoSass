@@ -98,6 +98,7 @@ func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name strin
 	if err != nil {
 		return service.Project{}, err
 	}
+
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
@@ -655,4 +656,100 @@ JOIN users u ON u.id = updated.user_id
 		return service.ProjectTeamMember{}, true, false, err
 	}
 	return m, true, true, nil
+}
+
+func (r *ProjectRepo) CreateParseJob(ctx context.Context, projectID, scriptURL string, episodeID string, styleCode string) (service.ParseJob, error) {
+	sql := `
+INSERT INTO project_parse_jobs (project_id, script_url, episode_id, style_code, status)
+VALUES ($1, $2, $3, $4, 'queued')
+RETURNING id, project_id, script_url, episode_id, style_code, status, created_at
+`
+	var j service.ParseJob
+	var status string
+	err := r.pool.QueryRow(ctx, sql, projectID, scriptURL, episodeID, styleCode).Scan(
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt,
+	)
+	if err != nil {
+		return service.ParseJob{}, fmt.Errorf("insert parse job: %w", err)
+	}
+	j.Status = status
+	return j, nil
+}
+
+func (r *ProjectRepo) GetQueuedParseJobs(ctx context.Context, limit int) ([]service.ParseJob, error) {
+	sql := `
+SELECT id, project_id, script_url, episode_id, style_code, status, created_at
+FROM project_parse_jobs
+WHERE status = 'queued'
+ORDER BY created_at ASC
+LIMIT $1
+`
+	rows, err := r.pool.Query(ctx, sql, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query queued parse jobs: %w", err)
+	}
+	defer rows.Close()
+
+	var jobs []service.ParseJob
+	for rows.Next() {
+		var j service.ParseJob
+		var status string
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan parse job: %w", err)
+		}
+		j.Status = status
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
+func (r *ProjectRepo) UpdateParseJobStatus(ctx context.Context, jobID string, status string, errMsg *string) error {
+	sql := `
+UPDATE project_parse_jobs
+SET status = $2::job_status,
+    started_at = CASE WHEN $2 = 'running' THEN now() ELSE started_at END,
+    finished_at = CASE WHEN $2 IN ('succeeded', 'failed') THEN now() ELSE finished_at END,
+    error_message = $3,
+    updated_at = now()
+WHERE id = $1
+`
+	_, err := r.pool.Exec(ctx, sql, jobID, status, errMsg)
+	if err != nil {
+		return fmt.Errorf("update parse job status: %w", err)
+	}
+	return nil
+}
+
+func (r *ProjectRepo) GetParseJob(ctx context.Context, jobID string) (service.ParseJob, bool, error) {
+	sql := `
+SELECT id, project_id, script_url, episode_id, style_code, status, created_at
+FROM project_parse_jobs
+WHERE id = $1
+`
+	var j service.ParseJob
+	var status string
+	err := r.pool.QueryRow(ctx, sql, jobID).Scan(
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ParseJob{}, false, nil
+		}
+		return service.ParseJob{}, false, fmt.Errorf("get parse job: %w", err)
+	}
+	j.Status = status
+	return j, true, nil
+}
+
+func (r *ProjectRepo) GetProjectOwnerID(ctx context.Context, projectID string) (string, error) {
+	sql := `SELECT owner_user_id::text FROM projects WHERE id = $1`
+	var ownerID string
+	err := r.pool.QueryRow(ctx, sql, projectID).Scan(&ownerID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errors.New("project not found")
+		}
+		return "", fmt.Errorf("get project owner: %w", err)
+	}
+	return ownerID, nil
 }

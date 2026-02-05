@@ -19,6 +19,7 @@ type EpisodeRepo interface {
 	CountByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error)
 	Create(ctx context.Context, projectID string, episodeNo int32, title *string) (Episode, error)
+	EnsureCreated(ctx context.Context, projectID string, episodeID string) error
 }
 
 type EpisodeService struct {

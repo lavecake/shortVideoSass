@@ -3539,11 +3539,17 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 	return s, nil
 }
 
-func (r *ShotRepo) DeleteByEpisodeID(ctx context.Context, episodeID string) error {
+func (r *ShotRepo) DeleteByEpisodeID(ctx context.Context, projectID string, episodeID string) error {
 	const qDelete = `
 DELETE FROM shots
-WHERE episode_id = $1::uuid
+USING episodes e
+WHERE shots.episode_id = e.id
+  AND e.project_id = $1::uuid
+  AND shots.episode_id = $2::uuid
 `
-	_, err := r.pool.Exec(ctx, qDelete, episodeID)
-	return err
+	_, err := r.pool.Exec(ctx, qDelete, projectID, episodeID)
+	if err != nil {
+		return fmt.Errorf("delete shots by episode: %w", err)
+	}
+	return nil
 }
