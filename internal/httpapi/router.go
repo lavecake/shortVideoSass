@@ -105,6 +105,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	// - Shot image generation & images
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateImageJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetImageJob)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.PostImage)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListImages)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images/{imageId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.DeleteImage)))
 

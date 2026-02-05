@@ -2409,6 +2409,158 @@ WHERE si.shot_id = $1::uuid
 	return total, true, true, nil
 }
 
+func getOrCreateShotUploadedImageAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, url string) (string, error) {
+	storageKey := "shot_uploaded_image:" + url
+
+	const qGet = `
+SELECT id::text, kind::text
+FROM assets
+WHERE storage_key = $1
+`
+	var id string
+	var kind string
+	if err := tx.QueryRow(ctx, qGet, storageKey).Scan(&id, &kind); err == nil {
+		if kind != "shot_uploaded_image" {
+			return "", errors.New("invalid asset kind")
+		}
+		return id, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	const qInsert = `
+INSERT INTO assets (owner_user_id, kind, storage_key, url)
+VALUES ($1::uuid, 'shot_uploaded_image'::asset_kind, $2, $3)
+RETURNING id::text
+`
+	if err := tx.QueryRow(ctx, qInsert, ownerUserID, storageKey, url).Scan(&id); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if err := tx.QueryRow(ctx, qGet, storageKey).Scan(&id, &kind); err != nil {
+				return "", err
+			}
+			if kind != "shot_uploaded_image" {
+				return "", errors.New("invalid asset kind")
+			}
+			return id, nil
+		}
+		return "", err
+	}
+	return id, nil
+}
+
+func (r *ShotRepo) AttachUploadedImageByURL(ctx context.Context, requesterUserID string, projectID string, shotID string, url string) (service.ShotImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImage{}, false, false, nil
+		}
+		return service.ShotImage{}, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImage{}, true, false, nil
+		}
+		return service.ShotImage{}, true, false, err
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	assetID, err := getOrCreateShotUploadedImageAssetID(ctx, tx, requesterUserID, url)
+	if err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+
+	const qExisting = `
+SELECT
+  si.id::text,
+  a.url,
+  si.source::text,
+  si.job_id::text,
+  si.created_at
+FROM shot_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.shot_id = $1::uuid
+  AND si.asset_id = $2::uuid
+ORDER BY si.created_at DESC
+LIMIT 1
+`
+	var img service.ShotImage
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qExisting, shotID, assetID).Scan(
+		&img.ID,
+		&img.URL,
+		&img.Source,
+		&img.JobID,
+		&createdAt,
+	); err == nil {
+		img.AssetID = assetID
+		img.CreatedAt = createdAt
+		if err := tx.Commit(ctx); err != nil {
+			return service.ShotImage{}, true, true, err
+		}
+		return img, true, true, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return service.ShotImage{}, true, true, err
+	}
+
+	const qInsert = `
+INSERT INTO shot_images (shot_id, asset_id, source)
+VALUES ($1::uuid, $2::uuid, 'uploaded'::image_source)
+RETURNING id::text, created_at
+`
+	if err := tx.QueryRow(ctx, qInsert, shotID, assetID).Scan(&img.ID, &createdAt); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	img.AssetID = assetID
+	img.Source = "uploaded"
+	img.CreatedAt = createdAt
+
+	const qURL = `
+SELECT url
+FROM assets
+WHERE id = $1::uuid
+`
+	if err := tx.QueryRow(ctx, qURL, assetID).Scan(&img.URL); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	return img, true, true, nil
+}
+
 func (r *ShotRepo) ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1

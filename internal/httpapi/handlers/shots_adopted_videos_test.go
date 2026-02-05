@@ -22,6 +22,7 @@ type shotServiceStub struct {
 	updateCoverFn         func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
 	listImagesFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
 	countImagesFn         func(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
+	attachImageByURLFn    func(ctx context.Context, userID string, projectID string, shotID string, url string) (service.ShotImage, error)
 	listActiveJobsFn      func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error)
 	listVideosFn          func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	countVideosFn         func(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
@@ -132,6 +133,12 @@ func (s *shotServiceStub) CountImages(ctx context.Context, userID string, projec
 		return 0, nil
 	}
 	return s.countImagesFn(ctx, userID, projectID, shotID)
+}
+func (s *shotServiceStub) AttachImageByURL(ctx context.Context, userID string, projectID string, shotID string, url string) (service.ShotImage, error) {
+	if s.attachImageByURLFn == nil {
+		return service.ShotImage{}, nil
+	}
+	return s.attachImageByURLFn(ctx, userID, projectID, shotID, url)
 }
 func (s *shotServiceStub) ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error) {
 	if s.listActiveJobsFn == nil {

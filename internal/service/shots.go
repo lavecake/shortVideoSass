@@ -47,6 +47,7 @@ type ShotRepo interface {
 	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
 	CountImages(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
+	AttachUploadedImageByURL(ctx context.Context, requesterUserID string, projectID string, shotID string, url string) (ShotImage, bool, bool, error)
 	ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotImageJob, bool, bool, error)
 	ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, bool, bool, error)
 	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
@@ -930,6 +931,36 @@ func (s *ShotService) ListImages(ctx context.Context, userID string, projectID s
 		return nil, errors.New("shot not found")
 	}
 	return items, nil
+}
+
+func (s *ShotService) AttachImageByURL(ctx context.Context, userID string, projectID string, shotID string, url string) (ShotImage, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ShotImage{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return ShotImage{}, errors.New("shot_id is required")
+	}
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return ShotImage{}, errors.New("url is required")
+	}
+	if !(strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://")) {
+		return ShotImage{}, errors.New("invalid url")
+	}
+
+	img, projectOK, shotOK, err := s.repo.AttachUploadedImageByURL(ctx, userID, projectID, shotID, url)
+	if err != nil {
+		return ShotImage{}, err
+	}
+	if !projectOK {
+		return ShotImage{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return ShotImage{}, errors.New("shot not found")
+	}
+	return img, nil
 }
 
 func (s *ShotService) ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]ShotImageJob, error) {

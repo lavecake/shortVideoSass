@@ -36,6 +36,7 @@ type ShotService interface {
 	CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
 	CountImages(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
+	AttachImageByURL(ctx context.Context, userID string, projectID string, shotID string, url string) (service.ShotImage, error)
 	ListActiveImageJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, error)
 	ListImagesByJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	CreateImageJob(ctx context.Context, userID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount *int32, params json.RawMessage) (service.ShotImageJob, error)
@@ -1415,6 +1416,69 @@ type ShotImagesAllDTO struct {
 	Items          []ShotImageDTO    `json:"items"`
 	Total          int64             `json:"total"`
 	GeneratingJobs []ShotImageJobDTO `json:"generating_jobs"`
+}
+
+type AttachShotImageRequest struct {
+	URL      string `json:"url"`
+	ImageURL string `json:"image_url"`
+}
+
+func (h *ShotHandler) PostImage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+
+	var req AttachShotImageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+
+	url := strings.TrimSpace(req.URL)
+	if url == "" {
+		url = strings.TrimSpace(req.ImageURL)
+	}
+	if url == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "url is required")
+		return
+	}
+
+	img, err := h.svc.AttachImageByURL(r.Context(), userID, projectID, shotID, url)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "url is required", "invalid url":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := ShotImageDTO{
+		ID:        img.ID,
+		AssetID:   img.AssetID,
+		URL:       img.URL,
+		Source:    img.Source,
+		JobID:     img.JobID,
+		CreatedAt: img.CreatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
 }
 
 func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {

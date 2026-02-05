@@ -1631,6 +1631,28 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
+    post:
+      tags: [Shots]
+      summary: Attach shot image (by URL)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachShotImageRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotImage"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     get:
       tags: [Shots]
       summary: List shot images
@@ -3087,6 +3109,27 @@ components:
         created_at:
           type: string
           format: date-time
+
+    AttachShotImageRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: Image URL (http/https).
+
+    EnvelopeShotImage:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotImage"
     ShotImagePage:
       type: object
       required: [items, total]
