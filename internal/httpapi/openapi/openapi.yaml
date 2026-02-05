@@ -1189,6 +1189,56 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeEpisodes"
                   - $ref: "#/components/schemas/EnvelopeError"
+    post:
+      tags: [Projects]
+      summary: Create episode
+      description: |
+        Creates an episode under the project.
+
+        Notes:
+        - Only `episode_no` is required.
+        - `episode_no` starts from 1.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEpisodeRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeEpisode"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/projects/{projectId}/episodes/last:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Get last episode_no of a project
+      description: |
+        Returns the maximum `episode_no` under the project.
+
+        Notes:
+        - If the project has no episodes, returns `episode_no = 0`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeEpisodeLastNo"
+                  - $ref: "#/components/schemas/EnvelopeError"
   /api/v1/projects/{projectId}/episodes/{episodeId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1209,6 +1259,37 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/projects/{projectId}/episodes/batch:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Create episodes in batch
+      description: |
+        Creates multiple episodes under the project.
+
+        Notes:
+        - Duplicates in the request are ignored.
+        - Existing episodes (same `episode_no`) are skipped (idempotent).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEpisodesBatchRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeEpisodeBatch"
+        "200":
+          $ref: "#/components/responses/BusinessError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/episodes/{episodeId}/shots:
@@ -2664,6 +2745,23 @@ components:
         created_at:
           type: string
           format: date-time
+    CreateEpisodeRequest:
+      type: object
+      required: [episode_no]
+      properties:
+        episode_no:
+          type: integer
+          minimum: 1
+    CreateEpisodesBatchRequest:
+      type: object
+      required: [episode_nos]
+      properties:
+        episode_nos:
+          type: array
+          description: Episode numbers to create (duplicates ignored).
+          items:
+            type: integer
+            minimum: 1
     EpisodePage:
       type: object
       required: [items, total]
@@ -2676,6 +2774,65 @@ components:
           type: integer
           format: int64
           minimum: 0
+    EpisodeBatchResult:
+      type: object
+      required: [items, created_count, skipped_count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+        created_count:
+          type: integer
+          format: int64
+          minimum: 0
+        skipped_count:
+          type: integer
+          format: int64
+          minimum: 0
+    EpisodeLastNo:
+      type: object
+      required: [episode_no]
+      properties:
+        episode_no:
+          type: integer
+          minimum: 0
+    EnvelopeEpisode:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/Episode"
+    EnvelopeEpisodeLastNo:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/EpisodeLastNo"
+    EnvelopeEpisodeBatch:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/EpisodeBatchResult"
     EnvelopeEpisodes:
       type: object
       required: [code, message, data]

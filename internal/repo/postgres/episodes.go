@@ -10,11 +10,219 @@ import (
 	"inspoflow/internal/service"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type EpisodeRepo struct {
 	pool *pgxpool.Pool
+}
+
+func (r *EpisodeRepo) MaxEpisodeNoByProject(ctx context.Context, requesterUserID string, projectID string) (maxEpisodeNo int32, ok bool, err error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var check int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&check); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+
+	const q = `
+SELECT COALESCE(MAX(e.episode_no), 0)
+FROM episodes e
+WHERE e.project_id = $1::uuid
+`
+	var maxNo int32
+	if err := r.pool.QueryRow(ctx, q, projectID).Scan(&maxNo); err != nil {
+		return 0, true, err
+	}
+	if maxNo < 0 {
+		maxNo = 0
+	}
+	return maxNo, true, nil
+}
+
+func (r *EpisodeRepo) CreateBatchByProject(ctx context.Context, requesterUserID string, projectID string, episodeNos []int32) (items []service.Episode, createdCount int64, ok bool, err error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var check int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&check); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, 0, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, 0, false, errors.New("invalid project_id")
+		}
+		return nil, 0, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+INSERT INTO episodes (project_id, episode_no, title)
+VALUES
+`)
+	args := make([]any, 0, 1+len(episodeNos))
+	args = append(args, projectID)
+	for i, n := range episodeNos {
+		if i > 0 {
+			sb.WriteString(",\n")
+		}
+		args = append(args, n)
+		sb.WriteString(fmt.Sprintf("($1::uuid, $%d, NULL)", len(args)))
+	}
+	sb.WriteString(`
+ON CONFLICT (project_id, episode_no) DO NOTHING
+`)
+
+	tag, err := tx.Exec(ctx, sb.String(), args...)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, 0, true, errors.New("invalid project_id")
+		}
+		return nil, 0, true, err
+	}
+	createdCount = tag.RowsAffected()
+
+	var qList strings.Builder
+	qList.WriteString(`
+SELECT e.id::text, e.episode_no, e.title, e.created_at
+FROM episodes e
+WHERE e.project_id = $1::uuid
+  AND e.episode_no IN (
+`)
+	listArgs := make([]any, 0, 1+len(episodeNos))
+	listArgs = append(listArgs, projectID)
+	for i, n := range episodeNos {
+		if i > 0 {
+			qList.WriteString(", ")
+		}
+		listArgs = append(listArgs, n)
+		qList.WriteString(fmt.Sprintf("$%d", len(listArgs)))
+	}
+	qList.WriteString(`
+)
+ORDER BY e.episode_no ASC, e.created_at ASC
+`)
+
+	rows, err := tx.Query(ctx, qList.String(), listArgs...)
+	if err != nil {
+		return nil, 0, true, err
+	}
+	defer rows.Close()
+
+	out := make([]service.Episode, 0, len(episodeNos))
+	for rows.Next() {
+		var e service.Episode
+		var createdAt time.Time
+		if err := rows.Scan(&e.ID, &e.EpisodeNo, &e.Title, &createdAt); err != nil {
+			return nil, 0, true, err
+		}
+		e.CreatedAt = createdAt
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, true, err
+	}
+
+	return out, createdCount, true, nil
+}
+
+func (r *EpisodeRepo) CreateByProject(ctx context.Context, requesterUserID string, projectID string, episodeNo int32, title *string) (service.Episode, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Episode{}, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Episode{}, false, errors.New("invalid project_id")
+		}
+		return service.Episode{}, false, err
+	}
+
+	const qInsert = `
+INSERT INTO episodes (project_id, episode_no, title)
+VALUES ($1::uuid, $2, nullif($3::text, ''))
+RETURNING id::text, episode_no, title, created_at
+`
+	var e service.Episode
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, qInsert, projectID, episodeNo, title).Scan(
+		&e.ID,
+		&e.EpisodeNo,
+		&e.Title,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return service.Episode{}, true, errors.New("episode already exists")
+		}
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Episode{}, true, errors.New("invalid project_id")
+		}
+		return service.Episode{}, true, err
+	}
+	e.CreatedAt = createdAt
+	return e, true, nil
 }
 
 func (r *EpisodeRepo) ListByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.Episode, bool, error) {
@@ -168,8 +376,6 @@ RETURNING 1
 
 	return true, true, true, nil
 }
-
-
 
 func (r *EpisodeRepo) Create(ctx context.Context, projectID string, episodeNo int32, title *string) (service.Episode, error) {
 	const qInsert = `

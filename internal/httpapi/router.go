@@ -85,6 +85,9 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	// - Episodes:             /api/v1/projects/{projectId}/episodes
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.List)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/last", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.LastEpisodeNo)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.Create)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes/batch", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.CreateBatch)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.Delete)))
 
 	// - Shots:                nested under episodes for list/create; direct endpoint for detail/update.

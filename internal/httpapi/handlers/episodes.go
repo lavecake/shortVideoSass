@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -14,6 +15,9 @@ type EpisodeService interface {
 	List(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.Episode, error)
 	CountByProject(ctx context.Context, userID string, projectID string) (int64, error)
 	Delete(ctx context.Context, userID string, projectID string, episodeID string) error
+	Create(ctx context.Context, userID string, projectID string, episodeNo int32) (service.Episode, error)
+	CreateBatch(ctx context.Context, userID string, projectID string, episodeNos []int32) ([]service.Episode, int64, int64, error)
+	LastEpisodeNo(ctx context.Context, userID string, projectID string) (int32, error)
 }
 
 type EpisodeHandler struct {
@@ -29,6 +33,24 @@ type EpisodeDTO struct {
 	EpisodeNo int32   `json:"episode_no"`
 	Title     *string `json:"title,omitempty"`
 	CreatedAt string  `json:"created_at"`
+}
+
+type CreateEpisodeRequest struct {
+	EpisodeNo int32 `json:"episode_no"`
+}
+
+type CreateEpisodesBatchRequest struct {
+	EpisodeNos []int32 `json:"episode_nos"`
+}
+
+type EpisodeBatchResultDTO struct {
+	Items        []EpisodeDTO `json:"items"`
+	CreatedCount int64        `json:"created_count"`
+	SkippedCount int64        `json:"skipped_count"`
+}
+
+type EpisodeLastNoDTO struct {
+	EpisodeNo int32 `json:"episode_no"`
 }
 
 func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +111,136 @@ func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	response.OK(w, Paginated[EpisodeDTO]{Items: out, Total: total})
+}
+
+func (h *EpisodeHandler) LastEpisodeNo(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	lastNo, err := h.svc.LastEpisodeNo(r.Context(), userID, projectID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, EpisodeLastNoDTO{EpisodeNo: lastNo})
+}
+
+func (h *EpisodeHandler) Create(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	var req CreateEpisodeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if req.EpisodeNo <= 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "episode_no must be > 0")
+		return
+	}
+
+	item, err := h.svc.Create(r.Context(), userID, projectID, req.EpisodeNo)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "episode_no must be > 0", "invalid project_id", "episode already exists":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := EpisodeDTO{
+		ID:        item.ID,
+		EpisodeNo: item.EpisodeNo,
+		Title:     item.Title,
+		CreatedAt: item.CreatedAt.Format(time.RFC3339),
+	}
+	response.Created(w, out)
+}
+
+func (h *EpisodeHandler) CreateBatch(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	var req CreateEpisodesBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if len(req.EpisodeNos) == 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "episode_nos are required")
+		return
+	}
+
+	items, createdCount, skippedCount, err := h.svc.CreateBatch(r.Context(), userID, projectID, req.EpisodeNos)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "episode_nos are required", "too many episode_nos (max 100)", "episode_no must be > 0", "invalid project_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	outItems := make([]EpisodeDTO, 0, len(items))
+	for _, e := range items {
+		outItems = append(outItems, EpisodeDTO{
+			ID:        e.ID,
+			EpisodeNo: e.EpisodeNo,
+			Title:     e.Title,
+			CreatedAt: e.CreatedAt.Format(time.RFC3339),
+		})
+	}
+
+	response.Created(w, EpisodeBatchResultDTO{
+		Items:        outItems,
+		CreatedCount: createdCount,
+		SkippedCount: skippedCount,
+	})
 }
 
 func (h *EpisodeHandler) Delete(w http.ResponseWriter, r *http.Request) {
