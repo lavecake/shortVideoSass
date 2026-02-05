@@ -15,7 +15,7 @@ import (
 
 func TestGetShot_Unauthorized(t *testing.T) {
 	svc := &shotServiceStub{}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/s1", nil)
 	req.SetPathValue("projectId", "p")
@@ -44,6 +44,7 @@ func TestGetShot_IncludesAdoptedVideo(t *testing.T) {
 	adoptedURL := "https://cdn.example.com/video.mp4"
 	adoptedJobID := "j1"
 	adoptedCreatedAt := time.Unix(1700009999, 0).UTC()
+	modelID := "m1"
 
 	svc := &shotServiceStub{
 		getDetailFn: func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error) {
@@ -82,8 +83,39 @@ func TestGetShot_IncludesAdoptedVideo(t *testing.T) {
 				Items:      []service.Setting{},
 			}, nil
 		},
+		getVideoJobFn: func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error) {
+			if userID != "u1" || projectID != "p" || shotID != "s1" || jobID != adoptedJobID {
+				t.Fatalf("GetVideoJob args userID=%q projectID=%q shotID=%q jobID=%q", userID, projectID, shotID, jobID)
+			}
+			return service.ShotVideoJob{
+				ID:                adoptedJobID,
+				Status:            "succeeded",
+				Mode:              "image_to_video",
+				ModelID:           &modelID,
+				DurationSeconds:   nil,
+				FirstFrameImageID: nil,
+				LastFrameImageID:  nil,
+				CreatedAt:         adoptedCreatedAt,
+			}, nil
+		},
 	}
-	h := NewShotHandler(svc)
+	modelSvc := &modelServiceStub{
+		getByIDFn: func(ctx context.Context, id string) (service.Model, error) {
+			if id != modelID {
+				t.Fatalf("GetByID id=%q, want %q", id, modelID)
+			}
+			return service.Model{
+				ID:          modelID,
+				Type:        "videos",
+				Provider:    "test",
+				Code:        "kling-1.6",
+				DisplayName: "Kling 1.6",
+				IsActive:    true,
+				CreatedAt:   time.Unix(1700001111, 0).UTC(),
+			}, nil
+		},
+	}
+	h := NewShotHandler(svc, modelSvc)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/s1", nil)
 	req.SetPathValue("projectId", "p")
@@ -121,5 +153,28 @@ func TestGetShot_IncludesAdoptedVideo(t *testing.T) {
 	if env.Data.Shot.AdoptedVideo.CreatedAt != adoptedCreatedAt.Format(time.RFC3339) {
 		t.Fatalf("adopted_video.created_at=%q, want %q", env.Data.Shot.AdoptedVideo.CreatedAt, adoptedCreatedAt.Format(time.RFC3339))
 	}
+
+	if env.Data.Shot.AdoptedVideoJob == nil {
+		t.Fatalf("adopted_video_job is nil, want object")
+	}
+	if env.Data.Shot.AdoptedVideoJob.ID != adoptedJobID || env.Data.Shot.AdoptedVideoJob.Status != "succeeded" {
+		t.Fatalf("unexpected adopted_video_job: %#v", env.Data.Shot.AdoptedVideoJob)
+	}
+	if env.Data.Shot.AdoptedVideoJob.ModelID == nil || *env.Data.Shot.AdoptedVideoJob.ModelID != modelID {
+		t.Fatalf("adopted_video_job.model_id=%v, want %q", env.Data.Shot.AdoptedVideoJob.ModelID, modelID)
+	}
+	if env.Data.Shot.AdoptedVideoJob.Model == nil || env.Data.Shot.AdoptedVideoJob.Model.ID != modelID {
+		t.Fatalf("adopted_video_job.model=%v, want id=%q", env.Data.Shot.AdoptedVideoJob.Model, modelID)
+	}
 }
 
+type modelServiceStub struct {
+	getByIDFn func(ctx context.Context, modelID string) (service.Model, error)
+}
+
+func (m *modelServiceStub) GetByID(ctx context.Context, modelID string) (service.Model, error) {
+	if m.getByIDFn == nil {
+		return service.Model{}, nil
+	}
+	return m.getByIDFn(ctx, modelID)
+}

@@ -451,12 +451,12 @@ paths:
                 value:
                   name: "My Project"
                   aspect_ratio: "r9_16"
-                  style_code: "cinematic"
+                  style_code: "anime"
               with_cover:
                 value:
                   name: "My Project"
                   aspect_ratio: "r9_16"
-                  style_code: "cinematic"
+                  style_code: "anime"
                   cover_url: "https://if-dev-1318986665.cos.ap-guangzhou.myqcloud.com/inspoflow-inFvfbh48XQw.png"
       responses:
         "201":
@@ -1212,6 +1212,56 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeEpisodes"
                   - $ref: "#/components/schemas/EnvelopeError"
+    post:
+      tags: [Projects]
+      summary: Create episode
+      description: |
+        Creates an episode under the project.
+
+        Notes:
+        - Only `episode_no` is required.
+        - `episode_no` starts from 1.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEpisodeRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeEpisode"
+        "200":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/projects/{projectId}/episodes/last:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Get last episode_no of a project
+      description: |
+        Returns the maximum `episode_no` under the project.
+
+        Notes:
+        - If the project has no episodes, returns `episode_no = 0`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeEpisodeLastNo"
+                  - $ref: "#/components/schemas/EnvelopeError"
   /api/v1/projects/{projectId}/episodes/{episodeId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1232,6 +1282,37 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/projects/{projectId}/episodes/batch:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Create episodes in batch
+      description: |
+        Creates multiple episodes under the project.
+
+        Notes:
+        - Duplicates in the request are ignored.
+        - Existing episodes (same `episode_no`) are skipped (idempotent).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEpisodesBatchRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeEpisodeBatch"
+        "200":
+          $ref: "#/components/responses/BusinessError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/projects/{projectId}/episodes/{episodeId}/shots:
@@ -1302,7 +1383,12 @@ paths:
       tags: [Shots]
       summary: Reorder shots under an episode
       description: |
-        Reorders shots under an episode by providing the full ordered list of shot IDs.
+        Reorders shots under an episode by providing an ordered list of shot IDs.
+
+        If you provide the full list, it becomes the new order for the episode.
+        If you provide only a subset, the server will only permute those shots within their
+        existing positions; shots not included keep their relative order.
+
         This endpoint will update `sort_index` and keep `shot_no = sort_index`.
       security:
         - bearerAuth: []
@@ -1649,6 +1735,28 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/ShotId"
+    post:
+      tags: [Shots]
+      summary: Attach shot image (by URL)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachShotImageRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeShotImage"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     get:
       tags: [Shots]
       summary: List shot images
@@ -2567,10 +2675,20 @@ components:
           - code: r16_9
             label: "16:9"
         project_styles:
-          - code: anime_isekai
-            label: 日漫异世界风格
-          - code: fantasy_cartoon
-            label: 奇幻卡通风格
+          - code: anime
+            label: 动画风格
+          - code: realistic
+            label: 写实风格
+          - code: 3d
+            label: "3D 渲染风格"
+          - code: watercolor
+            label: 水彩风格
+          - code: comic
+            label: 漫画风格
+          - code: chinese_painting
+            label: 国风/古风
+          - code: oil_painting
+            label: 油画风格
         models:
           - id: 11111111-1111-1111-1111-111111111111
             type: images
@@ -2660,6 +2778,23 @@ components:
         created_at:
           type: string
           format: date-time
+    CreateEpisodeRequest:
+      type: object
+      required: [episode_no]
+      properties:
+        episode_no:
+          type: integer
+          minimum: 1
+    CreateEpisodesBatchRequest:
+      type: object
+      required: [episode_nos]
+      properties:
+        episode_nos:
+          type: array
+          description: Episode numbers to create (duplicates ignored).
+          items:
+            type: integer
+            minimum: 1
     EpisodePage:
       type: object
       required: [items, total]
@@ -2672,6 +2807,65 @@ components:
           type: integer
           format: int64
           minimum: 0
+    EpisodeBatchResult:
+      type: object
+      required: [items, created_count, skipped_count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+        created_count:
+          type: integer
+          format: int64
+          minimum: 0
+        skipped_count:
+          type: integer
+          format: int64
+          minimum: 0
+    EpisodeLastNo:
+      type: object
+      required: [episode_no]
+      properties:
+        episode_no:
+          type: integer
+          minimum: 0
+    EnvelopeEpisode:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/Episode"
+    EnvelopeEpisodeLastNo:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/EpisodeLastNo"
+    EnvelopeEpisodeBatch:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/EpisodeBatchResult"
     EnvelopeEpisodes:
       type: object
       required: [code, message, data]
@@ -2708,6 +2902,16 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        image_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of images under this shot.
+        video_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of videos under this shot.
         created_at:
           type: string
           format: date-time
@@ -2783,6 +2987,10 @@ components:
         adopted_video:
           allOf:
             - $ref: "#/components/schemas/ShotVideo"
+          nullable: true
+        adopted_video_job:
+          allOf:
+            - $ref: "#/components/schemas/ShotVideoJob"
           nullable: true
         created_at:
           type: string
@@ -3047,6 +3255,10 @@ components:
             $ref: "#/components/schemas/SettingWithModel"
         video:
           $ref: "#/components/schemas/ShotVideo"
+        video_job:
+          allOf:
+            - $ref: "#/components/schemas/ShotVideoJob"
+          nullable: true
 
     AdoptedShotVideoPage:
       type: object
@@ -3095,6 +3307,27 @@ components:
         created_at:
           type: string
           format: date-time
+
+    AttachShotImageRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: Image URL (http/https).
+
+    EnvelopeShotImage:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ShotImage"
     ShotImagePage:
       type: object
       required: [items, total]
@@ -3350,6 +3583,10 @@ components:
           enum: [image_to_video, first_last_frame, other]
         model_id:
           type: string
+          nullable: true
+        model:
+          allOf:
+            - $ref: "#/components/schemas/Model"
           nullable: true
         duration_seconds:
           type: integer

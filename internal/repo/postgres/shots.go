@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -184,22 +185,23 @@ WHERE e.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-	SELECT
-	  s.id::text,
-	  s.sort_index,
-	  s.shot_no,
-	  s.description,
-	  s.cover,
-	  s.status::text,
-	  s.duration,
-	  s.prompt_video,
-	  s.prompt_first_frame,
-	  s.prompt_last_frame,
-	  s.created_at,
-	  s.updated_at
-	FROM shots s
-	WHERE s.episode_id = $1::uuid
-	ORDER BY s.sort_index ASC, s.created_at ASC
+	WITH paged_shots AS (
+	  SELECT
+	    s.id,
+	    s.sort_index,
+	    s.shot_no,
+	    s.description,
+	    s.cover,
+	    s.status::text AS status,
+	    s.duration,
+	    s.prompt_video,
+	    s.prompt_first_frame,
+	    s.prompt_last_frame,
+	    s.created_at,
+	    s.updated_at
+	  FROM shots s
+	  WHERE s.episode_id = $1::uuid
+	  ORDER BY s.sort_index ASC, s.created_at ASC
 	`)
 
 	args := []any{episodeID}
@@ -211,6 +213,41 @@ WHERE e.id = $1::uuid
 		args = append(args, *offset)
 		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
 	}
+
+	sb.WriteString(`
+	),
+	image_counts AS (
+	  SELECT si.shot_id, COUNT(1)::bigint AS image_count
+	  FROM shot_images si
+	  JOIN paged_shots ps ON ps.id = si.shot_id
+	  GROUP BY si.shot_id
+	),
+	video_counts AS (
+	  SELECT sv.shot_id, COUNT(1)::bigint AS video_count
+	  FROM shot_videos sv
+	  JOIN paged_shots ps ON ps.id = sv.shot_id
+	  GROUP BY sv.shot_id
+	)
+	SELECT
+	  ps.id::text,
+	  ps.sort_index,
+	  ps.shot_no,
+	  ps.description,
+	  ps.cover,
+	  ps.status,
+	  ps.duration,
+	  ps.prompt_video,
+	  ps.prompt_first_frame,
+	  ps.prompt_last_frame,
+	  COALESCE(ic.image_count, 0)::bigint AS image_count,
+	  COALESCE(vc.video_count, 0)::bigint AS video_count,
+	  ps.created_at,
+	  ps.updated_at
+	FROM paged_shots ps
+	LEFT JOIN image_counts ic ON ic.shot_id = ps.id
+	LEFT JOIN video_counts vc ON vc.shot_id = ps.id
+	ORDER BY ps.sort_index ASC, ps.created_at ASC
+	`)
 
 	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
@@ -234,6 +271,8 @@ WHERE e.id = $1::uuid
 			&s.PromptVideo,
 			&s.PromptFirstFrame,
 			&s.PromptLastFrame,
+			&s.ImageCount,
+			&s.VideoCount,
 			&createdAt,
 			&updatedAt,
 		); err != nil {
@@ -447,6 +486,7 @@ SELECT 1
 FROM episodes e
 WHERE e.id = $1::uuid
   AND e.project_id = $2::uuid
+FOR UPDATE
 `
 	if err := tx.QueryRow(ctx, qEpisodeOK, episodeID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -463,6 +503,7 @@ WHERE e.id = $1::uuid
 SELECT s.id::text
 FROM shots s
 WHERE s.episode_id = $1::uuid
+ORDER BY s.sort_index ASC
 FOR UPDATE
 `
 	rows, err := tx.Query(ctx, qExisting, episodeID)
@@ -475,25 +516,46 @@ FOR UPDATE
 	}
 	defer rows.Close()
 
-	existing := make(map[string]struct{}, 64)
+	existingOrdered := make([]string, 0, 64)
+	existingIndex := make(map[string]int, 64)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return true, true, err
 		}
-		existing[id] = struct{}{}
+		if _, ok := existingIndex[id]; ok {
+			return true, true, errors.New("shot_ids mismatch")
+		}
+		existingIndex[id] = len(existingOrdered)
+		existingOrdered = append(existingOrdered, id)
 	}
 	if err := rows.Err(); err != nil {
 		return true, true, err
 	}
 
-	if len(existing) != len(shotIDs) {
+	if len(existingOrdered) == 0 {
 		return true, true, errors.New("shot_ids mismatch")
 	}
+
+	// Allow partial reorder: the request can contain a subset of shot IDs.
+	// We keep all other shots in place and only permute the requested shots
+	// within their existing positions (stable for the rest).
+	slots := make([]int, 0, len(shotIDs))
 	for _, id := range shotIDs {
-		if _, ok := existing[id]; !ok {
+		idx, ok := existingIndex[id]
+		if !ok {
 			return true, true, errors.New("shot_ids mismatch")
 		}
+		slots = append(slots, idx)
+	}
+	sort.Ints(slots)
+	if len(slots) != len(shotIDs) {
+		return true, true, errors.New("shot_ids mismatch")
+	}
+
+	finalShotIDs := append([]string(nil), existingOrdered...)
+	for i, idx := range slots {
+		finalShotIDs[idx] = shotIDs[i]
 	}
 
 	const qMaxSortIndex = `
@@ -518,7 +580,7 @@ WHERE s.episode_id = $1::uuid
 	if offset <= 0 || offset > maxInt32 {
 		return true, true, errors.New("sort_index overflow")
 	}
-	if int64(len(shotIDs))+offset > maxInt32 {
+	if int64(len(finalShotIDs))+offset > maxInt32 {
 		return true, true, errors.New("sort_index overflow")
 	}
 	offsetInt := int32(offset)
@@ -547,10 +609,10 @@ UPDATE shots s
 SET sort_index = ord.ord,
     updated_at = now()
 FROM ord
-WHERE s.id = ord.shot_id
-  AND s.episode_id = $1::uuid
+	WHERE s.id = ord.shot_id
+	  AND s.episode_id = $1::uuid
 `
-	tag, err := tx.Exec(ctx, qApplyOrder, episodeID, shotIDs)
+	tag, err := tx.Exec(ctx, qApplyOrder, episodeID, finalShotIDs)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
@@ -558,7 +620,7 @@ WHERE s.id = ord.shot_id
 		}
 		return true, true, err
 	}
-	if tag.RowsAffected() != int64(len(shotIDs)) {
+	if tag.RowsAffected() != int64(len(finalShotIDs)) {
 		return true, true, errors.New("shot_ids mismatch")
 	}
 
@@ -2347,6 +2409,158 @@ WHERE si.shot_id = $1::uuid
 	return total, true, true, nil
 }
 
+func getOrCreateShotUploadedImageAssetID(ctx context.Context, tx pgx.Tx, ownerUserID string, url string) (string, error) {
+	storageKey := "shot_uploaded_image:" + url
+
+	const qGet = `
+SELECT id::text, kind::text
+FROM assets
+WHERE storage_key = $1
+`
+	var id string
+	var kind string
+	if err := tx.QueryRow(ctx, qGet, storageKey).Scan(&id, &kind); err == nil {
+		if kind != "shot_uploaded_image" {
+			return "", errors.New("invalid asset kind")
+		}
+		return id, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	const qInsert = `
+INSERT INTO assets (owner_user_id, kind, storage_key, url)
+VALUES ($1::uuid, 'shot_uploaded_image'::asset_kind, $2, $3)
+RETURNING id::text
+`
+	if err := tx.QueryRow(ctx, qInsert, ownerUserID, storageKey, url).Scan(&id); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if err := tx.QueryRow(ctx, qGet, storageKey).Scan(&id, &kind); err != nil {
+				return "", err
+			}
+			if kind != "shot_uploaded_image" {
+				return "", errors.New("invalid asset kind")
+			}
+			return id, nil
+		}
+		return "", err
+	}
+	return id, nil
+}
+
+func (r *ShotRepo) AttachUploadedImageByURL(ctx context.Context, requesterUserID string, projectID string, shotID string, url string) (service.ShotImage, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImage{}, false, false, nil
+		}
+		return service.ShotImage{}, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImage{}, true, false, nil
+		}
+		return service.ShotImage{}, true, false, err
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	assetID, err := getOrCreateShotUploadedImageAssetID(ctx, tx, requesterUserID, url)
+	if err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+
+	const qExisting = `
+SELECT
+  si.id::text,
+  a.url,
+  si.source::text,
+  si.job_id::text,
+  si.created_at
+FROM shot_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.shot_id = $1::uuid
+  AND si.asset_id = $2::uuid
+ORDER BY si.created_at DESC
+LIMIT 1
+`
+	var img service.ShotImage
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qExisting, shotID, assetID).Scan(
+		&img.ID,
+		&img.URL,
+		&img.Source,
+		&img.JobID,
+		&createdAt,
+	); err == nil {
+		img.AssetID = assetID
+		img.CreatedAt = createdAt
+		if err := tx.Commit(ctx); err != nil {
+			return service.ShotImage{}, true, true, err
+		}
+		return img, true, true, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return service.ShotImage{}, true, true, err
+	}
+
+	const qInsert = `
+INSERT INTO shot_images (shot_id, asset_id, source)
+VALUES ($1::uuid, $2::uuid, 'uploaded'::image_source)
+RETURNING id::text, created_at
+`
+	if err := tx.QueryRow(ctx, qInsert, shotID, assetID).Scan(&img.ID, &createdAt); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	img.AssetID = assetID
+	img.Source = "uploaded"
+	img.CreatedAt = createdAt
+
+	const qURL = `
+SELECT url
+FROM assets
+WHERE id = $1::uuid
+`
+	if err := tx.QueryRow(ctx, qURL, assetID).Scan(&img.URL); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ShotImage{}, true, true, err
+	}
+	return img, true, true, nil
+}
+
 func (r *ShotRepo) ListActiveImageJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]service.ShotImageJob, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -3024,25 +3238,32 @@ WHERE s.id = $1::uuid
 	}()
 
 	const qVideo = `
-SELECT
-  sv.id::text,
-  sv.asset_id::text,
-  a.url,
-  sv.job_id::text,
-  sv.created_at
-FROM shot_videos sv
-JOIN assets a ON a.id = sv.asset_id
-WHERE sv.id = $1::uuid
-  AND sv.shot_id = $2::uuid
-`
+	SELECT
+	  sv.id::text,
+	  sv.asset_id::text,
+	  a.url,
+	  sv.job_id::text,
+	  sv.created_at,
+	  a.duration_ms,
+	  j.duration_seconds
+	FROM shot_videos sv
+	JOIN assets a ON a.id = sv.asset_id
+	LEFT JOIN shot_video_jobs j ON j.id = sv.job_id
+	WHERE sv.id = $1::uuid
+	  AND sv.shot_id = $2::uuid
+	`
 	var video service.ShotVideo
 	var createdAt time.Time
+	var assetDurationMS *int32
+	var jobDurationSeconds *int32
 	if err := tx.QueryRow(ctx, qVideo, shotVideoID, shotID).Scan(
 		&video.ID,
 		&video.AssetID,
 		&video.URL,
 		&video.JobID,
 		&createdAt,
+		&assetDurationMS,
+		&jobDurationSeconds,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ShotVideo{}, true, true, false, nil
@@ -3052,18 +3273,26 @@ WHERE sv.id = $1::uuid
 	video.CreatedAt = createdAt
 
 	const qUpdate = `
-UPDATE shots
-SET adopted_video_id = $1::uuid,
-    status = 'done'::shot_status,
-    cover = CASE
-      WHEN $3::text IS NULL THEN cover
-      ELSE nullif($3::text, '')
-    END,
-    updated_at = now()
-WHERE id = $2::uuid
-RETURNING 1
-`
-	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID, cover).Scan(&ok); err != nil {
+	UPDATE shots
+	SET adopted_video_id = $1::uuid,
+	    status = 'done'::shot_status,
+	    duration = COALESCE(
+	      CASE
+	        WHEN $4::int IS NOT NULL THEN round(($4::numeric / 1000), 2)
+	        WHEN $5::int IS NOT NULL THEN round(($5::numeric), 2)
+	        ELSE NULL
+	      END,
+	      duration
+	    ),
+	    cover = CASE
+	      WHEN $3::text IS NULL THEN cover
+	      ELSE nullif($3::text, '')
+	    END,
+	    updated_at = now()
+	WHERE id = $2::uuid
+	RETURNING 1
+	`
+	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID, cover, assetDurationMS, jobDurationSeconds).Scan(&ok); err != nil {
 		return service.ShotVideo{}, true, true, false, err
 	}
 

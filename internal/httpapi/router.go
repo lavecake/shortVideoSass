@@ -24,7 +24,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	// Projects
 	projectHandler := handlers.NewProjectHandler(svcs.Projects)
 	episodeHandler := handlers.NewEpisodeHandler(svcs.Episodes)
-	shotHandler := handlers.NewShotHandler(svcs.Shots)
+	shotHandler := handlers.NewShotHandler(svcs.Shots, svcs.Models)
 	settingHandler := handlers.NewSettingHandler(svcs.Settings)
 	configHandler := handlers.NewConfigHandler(svcs.Models)
 	creditPackageHandler := handlers.NewCreditPackageHandler(svcs.Credits)
@@ -87,6 +87,9 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 
 	// - Episodes:             /api/v1/projects/{projectId}/episodes
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.List)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/episodes/last", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.LastEpisodeNo)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.Create)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/episodes/batch", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.CreateBatch)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/episodes/{episodeId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(episodeHandler.Delete)))
 
 	// - Shots:                nested under episodes for list/create; direct endpoint for detail/update.
@@ -107,6 +110,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	// - Shot image generation & images
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateImageJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/image-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetImageJob)))
+	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.PostImage)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListImages)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/images/{imageId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.DeleteImage)))
 
