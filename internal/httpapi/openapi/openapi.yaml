@@ -451,12 +451,12 @@ paths:
                 value:
                   name: "My Project"
                   aspect_ratio: "r9_16"
-                  style_code: "cinematic"
+                  style_code: "anime"
               with_cover:
                 value:
                   name: "My Project"
                   aspect_ratio: "r9_16"
-                  style_code: "cinematic"
+                  style_code: "anime"
                   cover_url: "https://if-dev-1318986665.cos.ap-guangzhou.myqcloud.com/inspoflow-inFvfbh48XQw.png"
       responses:
         "201":
@@ -2652,10 +2652,20 @@ components:
           - code: r16_9
             label: "16:9"
         project_styles:
-          - code: anime_isekai
-            label: 日漫异世界风格
-          - code: fantasy_cartoon
-            label: 奇幻卡通风格
+          - code: anime
+            label: 动画风格
+          - code: realistic
+            label: 写实风格
+          - code: 3d
+            label: "3D 渲染风格"
+          - code: watercolor
+            label: 水彩风格
+          - code: comic
+            label: 漫画风格
+          - code: chinese_painting
+            label: 国风/古风
+          - code: oil_painting
+            label: 油画风格
         models:
           - id: 11111111-1111-1111-1111-111111111111
             type: images
