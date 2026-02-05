@@ -3065,6 +3065,10 @@ components:
             $ref: "#/components/schemas/SettingWithModel"
         video:
           $ref: "#/components/schemas/ShotVideo"
+        video_job:
+          allOf:
+            - $ref: "#/components/schemas/ShotVideoJob"
+          nullable: true
 
     AdoptedShotVideoPage:
       type: object

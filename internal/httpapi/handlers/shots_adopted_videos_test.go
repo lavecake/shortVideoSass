@@ -236,7 +236,9 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	url := "https://example.com/v.mp4"
 	jobID := "j1"
+	modelID := "m1"
 	st := time.Unix(1700000100, 0).UTC()
+	mt := time.Unix(1700000200, 0).UTC()
 	svc := &shotServiceStub{
 		listAdoptedFn: func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
 			return []service.AdoptedShotVideo{
@@ -287,11 +289,48 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 				},
 			}, nil
 		},
+		getVideoJobFn: func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error) {
+			if userID != "u1" {
+				t.Fatalf("userID=%q, want %q", userID, "u1")
+			}
+			if projectID != "p" {
+				t.Fatalf("projectID=%q, want %q", projectID, "p")
+			}
+			if shotID != "s1" {
+				t.Fatalf("shotID=%q, want %q", shotID, "s1")
+			}
+			if jobID != "j1" {
+				t.Fatalf("jobID=%q, want %q", jobID, "j1")
+			}
+			return service.ShotVideoJob{
+				ID:        "j1",
+				Status:    "succeeded",
+				Mode:      "image_to_video",
+				ModelID:   &modelID,
+				CreatedAt: time.Unix(1700000300, 0).UTC(),
+			}, nil
+		},
 		countAdoptedFn: func(ctx context.Context, userID string, projectID string) (int64, error) {
 			return 1, nil
 		},
 	}
-	h := NewShotHandler(svc, nil)
+	models := &modelServiceStub{
+		getByIDFn: func(ctx context.Context, gotModelID string) (service.Model, error) {
+			if gotModelID != "m1" {
+				t.Fatalf("modelID=%q, want %q", gotModelID, "m1")
+			}
+			return service.Model{
+				ID:          "m1",
+				Type:        "videos",
+				Provider:    "p",
+				Code:        "c",
+				DisplayName: "My Model",
+				IsActive:    true,
+				CreatedAt:   mt,
+			}, nil
+		},
+	}
+	h := NewShotHandler(svc, models)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/adopted-videos?limit=20&offset=0", nil)
 	req.SetPathValue("projectId", "p")
@@ -331,6 +370,27 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	}
 	if got.Video.CreatedAt != ts.Format(time.RFC3339) {
 		t.Fatalf("created_at=%q, want %q", got.Video.CreatedAt, ts.Format(time.RFC3339))
+	}
+	if got.VideoJob == nil {
+		t.Fatalf("video_job is nil, want non-nil")
+	}
+	if got.VideoJob.ID != "j1" || got.VideoJob.Status != "succeeded" || got.VideoJob.Mode != "image_to_video" {
+		t.Fatalf("unexpected video_job: %#v", got.VideoJob)
+	}
+	if got.VideoJob.ModelID == nil || *got.VideoJob.ModelID != "m1" {
+		t.Fatalf("video_job.model_id=%v, want %q", got.VideoJob.ModelID, "m1")
+	}
+	if got.VideoJob.Model == nil || got.VideoJob.Model.ID != "m1" || got.VideoJob.Model.Type != "videos" || got.VideoJob.Model.DisplayName != "My Model" {
+		t.Fatalf("unexpected video_job.model: %#v", got.VideoJob.Model)
+	}
+	if got.VideoJob.Model.CreatedAt != mt.Format(time.RFC3339) {
+		t.Fatalf("video_job.model.created_at=%q, want %q", got.VideoJob.Model.CreatedAt, mt.Format(time.RFC3339))
+	}
+	if got.VideoJob.SelfURL != "/api/v1/projects/p/shots/s1/video-jobs/j1" {
+		t.Fatalf("video_job.self_url=%q, want %q", got.VideoJob.SelfURL, "/api/v1/projects/p/shots/s1/video-jobs/j1")
+	}
+	if got.VideoJob.VideosURL != "/api/v1/projects/p/shots/s1/videos" {
+		t.Fatalf("video_job.videos_url=%q, want %q", got.VideoJob.VideosURL, "/api/v1/projects/p/shots/s1/videos")
 	}
 	if len(got.Scenes) != 1 || got.Scenes[0].ID != "sc1" || got.Scenes[0].Type != service.SettingTypeScene || got.Scenes[0].Name != "Park" {
 		t.Fatalf("unexpected scenes: %#v", got.Scenes)
