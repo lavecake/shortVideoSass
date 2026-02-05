@@ -184,22 +184,23 @@ WHERE e.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-	SELECT
-	  s.id::text,
-	  s.sort_index,
-	  s.shot_no,
-	  s.description,
-	  s.cover,
-	  s.status::text,
-	  s.duration,
-	  s.prompt_video,
-	  s.prompt_first_frame,
-	  s.prompt_last_frame,
-	  s.created_at,
-	  s.updated_at
-	FROM shots s
-	WHERE s.episode_id = $1::uuid
-	ORDER BY s.sort_index ASC, s.created_at ASC
+	WITH paged_shots AS (
+	  SELECT
+	    s.id,
+	    s.sort_index,
+	    s.shot_no,
+	    s.description,
+	    s.cover,
+	    s.status::text AS status,
+	    s.duration,
+	    s.prompt_video,
+	    s.prompt_first_frame,
+	    s.prompt_last_frame,
+	    s.created_at,
+	    s.updated_at
+	  FROM shots s
+	  WHERE s.episode_id = $1::uuid
+	  ORDER BY s.sort_index ASC, s.created_at ASC
 	`)
 
 	args := []any{episodeID}
@@ -211,6 +212,41 @@ WHERE e.id = $1::uuid
 		args = append(args, *offset)
 		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
 	}
+
+	sb.WriteString(`
+	),
+	image_counts AS (
+	  SELECT si.shot_id, COUNT(1)::bigint AS image_count
+	  FROM shot_images si
+	  JOIN paged_shots ps ON ps.id = si.shot_id
+	  GROUP BY si.shot_id
+	),
+	video_counts AS (
+	  SELECT sv.shot_id, COUNT(1)::bigint AS video_count
+	  FROM shot_videos sv
+	  JOIN paged_shots ps ON ps.id = sv.shot_id
+	  GROUP BY sv.shot_id
+	)
+	SELECT
+	  ps.id::text,
+	  ps.sort_index,
+	  ps.shot_no,
+	  ps.description,
+	  ps.cover,
+	  ps.status,
+	  ps.duration,
+	  ps.prompt_video,
+	  ps.prompt_first_frame,
+	  ps.prompt_last_frame,
+	  COALESCE(ic.image_count, 0)::bigint AS image_count,
+	  COALESCE(vc.video_count, 0)::bigint AS video_count,
+	  ps.created_at,
+	  ps.updated_at
+	FROM paged_shots ps
+	LEFT JOIN image_counts ic ON ic.shot_id = ps.id
+	LEFT JOIN video_counts vc ON vc.shot_id = ps.id
+	ORDER BY ps.sort_index ASC, ps.created_at ASC
+	`)
 
 	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
@@ -234,6 +270,8 @@ WHERE e.id = $1::uuid
 			&s.PromptVideo,
 			&s.PromptFirstFrame,
 			&s.PromptLastFrame,
+			&s.ImageCount,
+			&s.VideoCount,
 			&createdAt,
 			&updatedAt,
 		); err != nil {

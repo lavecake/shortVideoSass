@@ -65,6 +65,8 @@ type ShotDTO struct {
 	PromptVideo      *string  `json:"prompt_video,omitempty"`
 	PromptFirstFrame *string  `json:"prompt_first_frame,omitempty"`
 	PromptLastFrame  *string  `json:"prompt_last_frame,omitempty"`
+	ImageCount       *int64   `json:"image_count,omitempty"`
+	VideoCount       *int64   `json:"video_count,omitempty"`
 	CreatedAt        string   `json:"created_at"`
 	UpdatedAt        string   `json:"updated_at"`
 }
@@ -157,6 +159,8 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]ShotDTO, 0, len(items))
 	for _, s := range items {
+		imageCount := s.ImageCount
+		videoCount := s.VideoCount
 		out = append(out, ShotDTO{
 			ID:               s.ID,
 			SortIndex:        s.SortIndex,
@@ -168,6 +172,8 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 			PromptVideo:      s.PromptVideo,
 			PromptFirstFrame: s.PromptFirstFrame,
 			PromptLastFrame:  s.PromptLastFrame,
+			ImageCount:       &imageCount,
+			VideoCount:       &videoCount,
 			CreatedAt:        s.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:        s.UpdatedAt.Format(time.RFC3339),
 		})

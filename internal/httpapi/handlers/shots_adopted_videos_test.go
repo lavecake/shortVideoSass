@@ -14,6 +14,7 @@ import (
 )
 
 type shotServiceStub struct {
+	listByEpisodeFn       func(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
 	listAdoptedFn         func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
 	countAdoptedFn        func(ctx context.Context, userID string, projectID string) (int64, error)
 	getDetailFn           func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
@@ -31,7 +32,10 @@ type shotServiceStub struct {
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
-	panic("not implemented")
+	if s.listByEpisodeFn == nil {
+		return nil, nil
+	}
+	return s.listByEpisodeFn(ctx, userID, projectID, episodeID, limit, offset)
 }
 func (s *shotServiceStub) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
 	if s.countByEpisodeFn == nil {

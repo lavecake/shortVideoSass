@@ -19,6 +19,8 @@ type Shot struct {
 	PromptVideo      *string
 	PromptFirstFrame *string
 	PromptLastFrame  *string
+	ImageCount       int64
+	VideoCount       int64
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }

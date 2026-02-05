@@ -2685,6 +2685,16 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        image_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of images under this shot.
+        video_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of videos under this shot.
         created_at:
           type: string
           format: date-time
