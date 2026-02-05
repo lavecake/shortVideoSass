@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -485,6 +486,7 @@ SELECT 1
 FROM episodes e
 WHERE e.id = $1::uuid
   AND e.project_id = $2::uuid
+FOR UPDATE
 `
 	if err := tx.QueryRow(ctx, qEpisodeOK, episodeID, projectID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -501,6 +503,7 @@ WHERE e.id = $1::uuid
 SELECT s.id::text
 FROM shots s
 WHERE s.episode_id = $1::uuid
+ORDER BY s.sort_index ASC
 FOR UPDATE
 `
 	rows, err := tx.Query(ctx, qExisting, episodeID)
@@ -513,25 +516,46 @@ FOR UPDATE
 	}
 	defer rows.Close()
 
-	existing := make(map[string]struct{}, 64)
+	existingOrdered := make([]string, 0, 64)
+	existingIndex := make(map[string]int, 64)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return true, true, err
 		}
-		existing[id] = struct{}{}
+		if _, ok := existingIndex[id]; ok {
+			return true, true, errors.New("shot_ids mismatch")
+		}
+		existingIndex[id] = len(existingOrdered)
+		existingOrdered = append(existingOrdered, id)
 	}
 	if err := rows.Err(); err != nil {
 		return true, true, err
 	}
 
-	if len(existing) != len(shotIDs) {
+	if len(existingOrdered) == 0 {
 		return true, true, errors.New("shot_ids mismatch")
 	}
+
+	// Allow partial reorder: the request can contain a subset of shot IDs.
+	// We keep all other shots in place and only permute the requested shots
+	// within their existing positions (stable for the rest).
+	slots := make([]int, 0, len(shotIDs))
 	for _, id := range shotIDs {
-		if _, ok := existing[id]; !ok {
+		idx, ok := existingIndex[id]
+		if !ok {
 			return true, true, errors.New("shot_ids mismatch")
 		}
+		slots = append(slots, idx)
+	}
+	sort.Ints(slots)
+	if len(slots) != len(shotIDs) {
+		return true, true, errors.New("shot_ids mismatch")
+	}
+
+	finalShotIDs := append([]string(nil), existingOrdered...)
+	for i, idx := range slots {
+		finalShotIDs[idx] = shotIDs[i]
 	}
 
 	const qMaxSortIndex = `
@@ -556,7 +580,7 @@ WHERE s.episode_id = $1::uuid
 	if offset <= 0 || offset > maxInt32 {
 		return true, true, errors.New("sort_index overflow")
 	}
-	if int64(len(shotIDs))+offset > maxInt32 {
+	if int64(len(finalShotIDs))+offset > maxInt32 {
 		return true, true, errors.New("sort_index overflow")
 	}
 	offsetInt := int32(offset)
@@ -585,10 +609,10 @@ UPDATE shots s
 SET sort_index = ord.ord,
     updated_at = now()
 FROM ord
-WHERE s.id = ord.shot_id
-  AND s.episode_id = $1::uuid
+	WHERE s.id = ord.shot_id
+	  AND s.episode_id = $1::uuid
 `
-	tag, err := tx.Exec(ctx, qApplyOrder, episodeID, shotIDs)
+	tag, err := tx.Exec(ctx, qApplyOrder, episodeID, finalShotIDs)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
@@ -596,7 +620,7 @@ WHERE s.id = ord.shot_id
 		}
 		return true, true, err
 	}
-	if tag.RowsAffected() != int64(len(shotIDs)) {
+	if tag.RowsAffected() != int64(len(finalShotIDs)) {
 		return true, true, errors.New("shot_ids mismatch")
 	}
 

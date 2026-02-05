@@ -1279,7 +1279,12 @@ paths:
       tags: [Shots]
       summary: Reorder shots under an episode
       description: |
-        Reorders shots under an episode by providing the full ordered list of shot IDs.
+        Reorders shots under an episode by providing an ordered list of shot IDs.
+
+        If you provide the full list, it becomes the new order for the episode.
+        If you provide only a subset, the server will only permute those shots within their
+        existing positions; shots not included keep their relative order.
+
         This endpoint will update `sort_index` and keep `shot_no = sort_index`.
       security:
         - bearerAuth: []
