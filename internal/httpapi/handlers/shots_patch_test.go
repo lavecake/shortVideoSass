@@ -16,7 +16,7 @@ import (
 
 func TestPatchShot_Unauthorized(t *testing.T) {
 	svc := &shotServiceStub{}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/p/shots/s1", strings.NewReader(`{"description":"x"}`))
 	req.SetPathValue("projectId", "p")
@@ -38,7 +38,7 @@ func TestPatchShot_RequiresDescriptionField(t *testing.T) {
 			return service.Shot{}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/p/shots/s1", strings.NewReader(`{}`))
 	req.SetPathValue("projectId", "p")
@@ -98,7 +98,7 @@ func TestPatchShot_OK(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/p/shots/s1", strings.NewReader(`{"description":"  new desc  "}`))
 	req.SetPathValue("projectId", "p")

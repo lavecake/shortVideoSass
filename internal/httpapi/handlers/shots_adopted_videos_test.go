@@ -28,6 +28,7 @@ type shotServiceStub struct {
 	countVideosFn         func(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	listActiveVideoJobsFn func(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error)
 	getImageJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
+	getVideoJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
 }
@@ -165,7 +166,10 @@ func (s *shotServiceStub) GetImageJob(ctx context.Context, userID string, projec
 	return s.getImageJobFn(ctx, userID, projectID, shotID, jobID)
 }
 func (s *shotServiceStub) GetVideoJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error) {
-	panic("not implemented")
+	if s.getVideoJobFn == nil {
+		return service.ShotVideoJob{}, nil
+	}
+	return s.getVideoJobFn(ctx, userID, projectID, shotID, jobID)
 }
 func (s *shotServiceStub) DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error {
 	panic("not implemented")
@@ -203,7 +207,7 @@ func TestListAdoptedVideosByProject_DefaultPagination(t *testing.T) {
 			return 0, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/adopted-videos", nil)
 	req.SetPathValue("projectId", "p")
@@ -287,7 +291,7 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 			return 1, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/adopted-videos?limit=20&offset=0", nil)
 	req.SetPathValue("projectId", "p")
@@ -341,7 +345,7 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 
 func TestListAdoptedVideosByProject_Unauthorized(t *testing.T) {
 	svc := &shotServiceStub{}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/adopted-videos", nil)
 	req.SetPathValue("projectId", "p")

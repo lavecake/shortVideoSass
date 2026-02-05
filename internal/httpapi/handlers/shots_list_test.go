@@ -64,7 +64,7 @@ func TestListByEpisode_IncludesImageAndVideoCounts(t *testing.T) {
 		},
 	}
 
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/episodes/e1/shots?limit=20&offset=0", nil)
 	req.SetPathValue("projectId", "p1")

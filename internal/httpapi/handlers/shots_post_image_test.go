@@ -21,7 +21,7 @@ func TestPostShotImage_RequiresURL(t *testing.T) {
 			return service.ShotImage{}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/shots/s1/images", bytes.NewReader([]byte(`{}`)))
 	req.SetPathValue("projectId", "p1")
@@ -71,7 +71,7 @@ func TestPostShotImage_ReturnsCreated(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	body, _ := json.Marshal(map[string]any{"url": imageURL})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/shots/s1/images", bytes.NewReader(body))

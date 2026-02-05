@@ -24,7 +24,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	// Projects
 	projectHandler := handlers.NewProjectHandler(svcs.Projects)
 	episodeHandler := handlers.NewEpisodeHandler(svcs.Episodes)
-	shotHandler := handlers.NewShotHandler(svcs.Shots)
+	shotHandler := handlers.NewShotHandler(svcs.Shots, svcs.Models)
 	settingHandler := handlers.NewSettingHandler(svcs.Settings)
 	configHandler := handlers.NewConfigHandler(svcs.Models)
 	creditPackageHandler := handlers.NewCreditPackageHandler(svcs.Credits)

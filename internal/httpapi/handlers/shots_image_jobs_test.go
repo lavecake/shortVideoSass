@@ -47,7 +47,7 @@ func TestGetImageJob_ImagesURLArray(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/shots/s1/image-jobs/j1", nil)
 	req.SetPathValue("projectId", "p1")
@@ -112,7 +112,7 @@ func TestGetImageJob_EmptyImagesURLNotNull(t *testing.T) {
 			return []service.ShotImage{}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/shots/s1/image-jobs/j1", nil)
 	req.SetPathValue("projectId", "p1")

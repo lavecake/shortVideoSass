@@ -2798,6 +2798,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/ShotVideo"
           nullable: true
+        adopted_video_job:
+          allOf:
+            - $ref: "#/components/schemas/ShotVideoJob"
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -3385,6 +3389,10 @@ components:
           enum: [image_to_video, first_last_frame, other]
         model_id:
           type: string
+          nullable: true
+        model:
+          allOf:
+            - $ref: "#/components/schemas/Model"
           nullable: true
         duration_seconds:
           type: integer

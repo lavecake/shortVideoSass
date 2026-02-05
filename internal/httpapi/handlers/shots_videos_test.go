@@ -39,7 +39,7 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 			return 1, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/shots/s1/videos?limit=20&offset=0", nil)
 	req.SetPathValue("projectId", "p1")
@@ -93,7 +93,7 @@ func TestListShotVideos_AllIncludesGeneratingJobs(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/shots/s1/videos?limit=20&offset=0&all=true", nil)
 	req.SetPathValue("projectId", "p1")

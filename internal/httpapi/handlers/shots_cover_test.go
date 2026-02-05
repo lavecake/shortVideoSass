@@ -15,7 +15,7 @@ import (
 )
 
 func TestPutCover_RequiresFieldPresence(t *testing.T) {
-	h := NewShotHandler(&shotServiceStub{})
+	h := NewShotHandler(&shotServiceStub{}, nil)
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/projects/p/shots/s1/cover", bytes.NewBufferString(`{}`))
 	req.SetPathValue("projectId", "p")
@@ -71,7 +71,7 @@ func TestPutCover_ImageURL_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewShotHandler(svc)
+	h := NewShotHandler(svc, nil)
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/projects/p/shots/s1/cover", bytes.NewBufferString(`{"image_url":"https://example.com/a.png"}`))
 	req.SetPathValue("projectId", "p")
@@ -102,4 +102,3 @@ func TestPutCover_ImageURL_Success(t *testing.T) {
 		t.Fatalf("env.Data.Cover=%v, want %q", env.Data.Cover, "https://example.com/a.png")
 	}
 }
-
