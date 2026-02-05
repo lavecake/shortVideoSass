@@ -3062,25 +3062,32 @@ WHERE s.id = $1::uuid
 	}()
 
 	const qVideo = `
-SELECT
-  sv.id::text,
-  sv.asset_id::text,
-  a.url,
-  sv.job_id::text,
-  sv.created_at
-FROM shot_videos sv
-JOIN assets a ON a.id = sv.asset_id
-WHERE sv.id = $1::uuid
-  AND sv.shot_id = $2::uuid
-`
+	SELECT
+	  sv.id::text,
+	  sv.asset_id::text,
+	  a.url,
+	  sv.job_id::text,
+	  sv.created_at,
+	  a.duration_ms,
+	  j.duration_seconds
+	FROM shot_videos sv
+	JOIN assets a ON a.id = sv.asset_id
+	LEFT JOIN shot_video_jobs j ON j.id = sv.job_id
+	WHERE sv.id = $1::uuid
+	  AND sv.shot_id = $2::uuid
+	`
 	var video service.ShotVideo
 	var createdAt time.Time
+	var assetDurationMS *int32
+	var jobDurationSeconds *int32
 	if err := tx.QueryRow(ctx, qVideo, shotVideoID, shotID).Scan(
 		&video.ID,
 		&video.AssetID,
 		&video.URL,
 		&video.JobID,
 		&createdAt,
+		&assetDurationMS,
+		&jobDurationSeconds,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ShotVideo{}, true, true, false, nil
@@ -3090,18 +3097,26 @@ WHERE sv.id = $1::uuid
 	video.CreatedAt = createdAt
 
 	const qUpdate = `
-UPDATE shots
-SET adopted_video_id = $1::uuid,
-    status = 'done'::shot_status,
-    cover = CASE
-      WHEN $3::text IS NULL THEN cover
-      ELSE nullif($3::text, '')
-    END,
-    updated_at = now()
-WHERE id = $2::uuid
-RETURNING 1
-`
-	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID, cover).Scan(&ok); err != nil {
+	UPDATE shots
+	SET adopted_video_id = $1::uuid,
+	    status = 'done'::shot_status,
+	    duration = COALESCE(
+	      CASE
+	        WHEN $4::int IS NOT NULL THEN round(($4::numeric / 1000), 2)
+	        WHEN $5::int IS NOT NULL THEN round(($5::numeric), 2)
+	        ELSE NULL
+	      END,
+	      duration
+	    ),
+	    cover = CASE
+	      WHEN $3::text IS NULL THEN cover
+	      ELSE nullif($3::text, '')
+	    END,
+	    updated_at = now()
+	WHERE id = $2::uuid
+	RETURNING 1
+	`
+	if err := tx.QueryRow(ctx, qUpdate, shotVideoID, shotID, cover, assetDurationMS, jobDurationSeconds).Scan(&ok); err != nil {
 		return service.ShotVideo{}, true, true, false, err
 	}
 
