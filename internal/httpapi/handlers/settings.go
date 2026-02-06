@@ -69,6 +69,7 @@ type SettingGenerationJobDTO struct {
 	ModelID     *string  `json:"model_id,omitempty"`
 	Prompt      string   `json:"prompt"`
 	OutputCount int32    `json:"output_count"`
+	ErrorMessage *string  `json:"error_message,omitempty"`
 	CreatedAt   string   `json:"created_at"`
 	SelfURL     string   `json:"self_url"`
 	ImagesURL   []string `json:"images_url"`
@@ -343,6 +344,7 @@ func (h *SettingHandler) CreateGenerationJob(w http.ResponseWriter, r *http.Requ
 		ModelID:     job.ModelID,
 		Prompt:      job.Prompt,
 		OutputCount: job.OutputCount,
+		ErrorMessage: job.ErrorMessage,
 		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
 		SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
 		ImagesURL:   []string{},
@@ -487,6 +489,7 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 			ModelID:     job.ModelID,
 			Prompt:      job.Prompt,
 			OutputCount: job.OutputCount,
+			ErrorMessage: job.ErrorMessage,
 			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
 			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
 			ImagesURL:   imageURLs,
@@ -623,7 +626,7 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include active generation jobs so the client can recover job IDs after refresh.
+	// `all=true`: include queued/running/failed generation jobs so the client can recover job IDs after refresh and show failures.
 	jobs, err := h.svc.ListActiveGenerationJobsBySetting(r.Context(), userID, projectID, settingID, limit)
 	if err != nil {
 		switch err.Error() {
@@ -671,6 +674,7 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 			ModelID:     job.ModelID,
 			Prompt:      job.Prompt,
 			OutputCount: job.OutputCount,
+			ErrorMessage: job.ErrorMessage,
 			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
 			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
 			ImagesURL:   imageURLs,

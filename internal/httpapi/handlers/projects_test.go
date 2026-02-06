@@ -56,7 +56,19 @@ func (s *projectServiceStub) DeleteTeamMember(ctx context.Context, userID string
 	panic("not implemented")
 }
 
-func (s *projectServiceStub) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, styleCode string) error {
+func (s *projectServiceStub) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (service.ParseJob, error) {
+	panic("not implemented")
+}
+
+func (s *projectServiceStub) ListParseJobs(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.ParseJob, error) {
+	panic("not implemented")
+}
+
+func (s *projectServiceStub) CountParseJobs(ctx context.Context, userID string, projectID string) (int64, error) {
+	panic("not implemented")
+}
+
+func (s *projectServiceStub) GetParseJobs(ctx context.Context, userID string, projectID string, jobIDs []string) ([]service.ParseJob, error) {
 	panic("not implemented")
 }
 

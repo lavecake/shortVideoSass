@@ -170,6 +170,64 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 	return out, createdCount, true, nil
 }
 
+func (r *EpisodeRepo) UpsertTitleByProjectEpisodeNo(ctx context.Context, requesterUserID string, projectID string, episodeNo int32, title *string) (service.Episode, bool, error) {
+	if title == nil {
+		return service.Episode{}, false, errors.New("title is required")
+	}
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Episode{}, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Episode{}, false, errors.New("invalid project_id")
+		}
+		return service.Episode{}, false, err
+	}
+
+	const qUpsert = `
+INSERT INTO episodes (project_id, episode_no, title)
+VALUES ($1::uuid, $2, nullif($3::text, ''))
+ON CONFLICT (project_id, episode_no) DO UPDATE
+SET title = EXCLUDED.title
+RETURNING id::text, episode_no, title, created_at
+`
+	var e service.Episode
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, qUpsert, projectID, episodeNo, title).Scan(
+		&e.ID,
+		&e.EpisodeNo,
+		&e.Title,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Episode{}, true, errors.New("invalid project_id")
+		}
+		return service.Episode{}, true, err
+	}
+	e.CreatedAt = createdAt
+	return e, true, nil
+}
+
 func (r *EpisodeRepo) CreateByProject(ctx context.Context, requesterUserID string, projectID string, episodeNo int32, title *string) (service.Episode, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -251,8 +309,42 @@ WHERE p.id = $2
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT e.id::text, e.episode_no, e.title, e.created_at
+SELECT
+  e.id::text,
+  e.episode_no,
+  e.title,
+  e.created_at,
+  j.job_id,
+  coalesce(j.job_project_id, ''),
+  coalesce(j.job_script_url, ''),
+  coalesce(j.job_episode_id, ''),
+  coalesce(j.job_style_code, ''),
+  coalesce(j.job_status, ''),
+  j.job_error_message,
+  j.job_created_at,
+  j.job_started_at,
+  j.job_finished_at,
+  j.job_updated_at
 FROM episodes e
+LEFT JOIN LATERAL (
+  SELECT
+    j.id::text AS job_id,
+    j.project_id::text AS job_project_id,
+    j.script_url AS job_script_url,
+    j.episode_id::text AS job_episode_id,
+    j.style_code AS job_style_code,
+    j.status::text AS job_status,
+    j.error_message AS job_error_message,
+    j.created_at AS job_created_at,
+    j.started_at AS job_started_at,
+    j.finished_at AS job_finished_at,
+    j.updated_at AS job_updated_at
+  FROM project_parse_jobs j
+  WHERE j.project_id = e.project_id
+    AND j.episode_id = e.id
+  ORDER BY j.created_at DESC
+  LIMIT 1
+) j ON true
 WHERE e.project_id = $1::uuid
 ORDER BY e.episode_no ASC, e.created_at ASC
 `)
@@ -277,10 +369,54 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 	for rows.Next() {
 		var e service.Episode
 		var createdAt time.Time
-		if err := rows.Scan(&e.ID, &e.EpisodeNo, &e.Title, &createdAt); err != nil {
+
+		var jobID *string
+		var jobProjectID string
+		var jobScriptURL string
+		var jobEpisodeID string
+		var jobStyleCode string
+		var jobStatus string
+		var jobErrorMessage *string
+		var jobCreatedAt *time.Time
+		var jobStartedAt *time.Time
+		var jobFinishedAt *time.Time
+		var jobUpdatedAt *time.Time
+
+		if err := rows.Scan(
+			&e.ID,
+			&e.EpisodeNo,
+			&e.Title,
+			&createdAt,
+			&jobID,
+			&jobProjectID,
+			&jobScriptURL,
+			&jobEpisodeID,
+			&jobStyleCode,
+			&jobStatus,
+			&jobErrorMessage,
+			&jobCreatedAt,
+			&jobStartedAt,
+			&jobFinishedAt,
+			&jobUpdatedAt,
+		); err != nil {
 			return nil, true, err
 		}
 		e.CreatedAt = createdAt
+		if jobID != nil && jobCreatedAt != nil {
+			e.LatestParseJob = &service.ParseJob{
+				ID:           *jobID,
+				ProjectID:    jobProjectID,
+				ScriptURL:    jobScriptURL,
+				EpisodeID:    jobEpisodeID,
+				StyleCode:    jobStyleCode,
+				Status:       jobStatus,
+				ErrorMessage: jobErrorMessage,
+				CreatedAt:    *jobCreatedAt,
+				StartedAt:    jobStartedAt,
+				FinishedAt:   jobFinishedAt,
+				UpdatedAt:    jobUpdatedAt,
+			}
+		}
 		out = append(out, e)
 	}
 

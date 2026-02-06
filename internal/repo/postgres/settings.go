@@ -397,6 +397,7 @@ SELECT
   j.model_id::text,
   j.prompt,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM setting_generation_jobs j
 JOIN settings s ON s.id = j.setting_id
@@ -412,6 +413,7 @@ WHERE s.project_id = $1::uuid
 		&job.ModelID,
 		&job.Prompt,
 		&job.OutputCount,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -468,18 +470,19 @@ WHERE s.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT
-  j.id::text,
-  j.status::text,
-  j.model_id::text,
-  j.prompt,
-  j.output_count,
-  j.created_at
-FROM setting_generation_jobs j
-WHERE j.setting_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status)
-ORDER BY j.created_at DESC, j.id ASC
-`)
+	SELECT
+	  j.id::text,
+	  j.status::text,
+	  j.model_id::text,
+	  j.prompt,
+	  j.output_count,
+	  j.error_message,
+	  j.created_at
+	FROM setting_generation_jobs j
+	WHERE j.setting_id = $1::uuid
+	  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
+	ORDER BY j.created_at DESC, j.id ASC
+	`)
 
 	args := []any{settingID}
 	if limit != nil {
@@ -507,6 +510,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.ModelID,
 			&job.Prompt,
 			&job.OutputCount,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err

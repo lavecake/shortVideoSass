@@ -63,8 +63,8 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("PATCH "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.PatchTeamMember)))
 	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/team-members/{memberUserId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.DeleteTeamMember)))
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/parse", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.Parse)))
-	// Callback endpoint (no auth required, or separate secret auth)
-	mux.HandleFunc("POST "+apiV1Prefix+"/projects/parse/callback", projectHandler.ParseCallback)
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/parse-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.ListParseJobs)))
+	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/parse-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(projectHandler.GetParseJob)))
 
 	// - Settings:             /api/v1/projects/{projectId}/settings
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/settings", middleware.RequireAuth(jwtSigner, http.HandlerFunc(settingHandler.List)))
@@ -118,6 +118,7 @@ func NewRouter(svcs *service.Services, jwtSigner *auth.JWTSigner) http.Handler {
 	mux.Handle("POST "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.CreateVideoJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/video-jobs/{jobId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.GetVideoJob)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListVideos)))
+	mux.Handle("DELETE "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/videos/{videoId}", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.DeleteVideo)))
 	mux.Handle("PUT "+apiV1Prefix+"/projects/{projectId}/shots/{shotId}/adopted-video", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.AdoptVideo)))
 	mux.Handle("GET "+apiV1Prefix+"/projects/{projectId}/shots/adopted-videos", middleware.RequireAuth(jwtSigner, http.HandlerFunc(shotHandler.ListAdoptedVideosByProject)))
 

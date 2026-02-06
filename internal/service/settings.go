@@ -47,6 +47,7 @@ type SettingGenerationJob struct {
 	ModelID     *string
 	Prompt      string
 	OutputCount int32
+	ErrorMessage *string
 	CreatedAt   time.Time
 }
 
@@ -267,6 +268,14 @@ func (s *SettingService) CreateGenerationJob(ctx context.Context, userID string,
 	}
 
 	job.Prompt = strings.TrimSpace(job.Prompt)
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
+		}
+	}
 	return job, nil
 }
 
@@ -324,6 +333,14 @@ func (s *SettingService) ListActiveGenerationJobsBySetting(ctx context.Context, 
 
 	for i := range items {
 		items[i].Prompt = strings.TrimSpace(items[i].Prompt)
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
 	}
 	return items, nil
 }

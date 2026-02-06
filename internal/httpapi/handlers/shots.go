@@ -44,6 +44,7 @@ type ShotService interface {
 	GetImageJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
 	GetVideoJob(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error
+	DeleteVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error
 	AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, error)
 }
 
@@ -469,6 +470,7 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 					DurationSeconds:   job.DurationSeconds,
 					FirstFrameImageID: job.FirstFrameImageID,
 					LastFrameImageID:  job.LastFrameImageID,
+					ErrorMessage:      job.ErrorMessage,
 					CreatedAt:         job.CreatedAt.Format(time.RFC3339),
 					SelfURL:           fmt.Sprintf("/api/v1/projects/%s/shots/%s/video-jobs/%s", projectID, shotID, job.ID),
 					VideosURL:         fmt.Sprintf("/api/v1/projects/%s/shots/%s/videos", projectID, shotID),
@@ -1140,7 +1142,7 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include active video generation jobs so the client can recover job IDs after refresh.
+	// `all=true`: include queued/running/failed video generation jobs so the client can recover job IDs after refresh and show failures.
 	jobs, err := h.svc.ListActiveVideoJobsByShot(r.Context(), userID, projectID, shotID, limit)
 	if err != nil {
 		switch err.Error() {
@@ -1166,6 +1168,7 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 			DurationSeconds:   job.DurationSeconds,
 			FirstFrameImageID: job.FirstFrameImageID,
 			LastFrameImageID:  job.LastFrameImageID,
+			ErrorMessage:      job.ErrorMessage,
 			CreatedAt:         job.CreatedAt.Format(time.RFC3339),
 			SelfURL:           fmt.Sprintf("/api/v1/projects/%s/shots/%s/video-jobs/%s", projectID, shotID, job.ID),
 			VideosURL:         fmt.Sprintf("/api/v1/projects/%s/shots/%s/videos", projectID, shotID),
@@ -1304,6 +1307,7 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 						DurationSeconds:   job.DurationSeconds,
 						FirstFrameImageID: job.FirstFrameImageID,
 						LastFrameImageID:  job.LastFrameImageID,
+						ErrorMessage:      job.ErrorMessage,
 						CreatedAt:         job.CreatedAt.Format(time.RFC3339),
 						SelfURL:           fmt.Sprintf("/api/v1/projects/%s/shots/%s/video-jobs/%s", projectID, it.ShotID, job.ID),
 						VideosURL:         fmt.Sprintf("/api/v1/projects/%s/shots/%s/videos", projectID, it.ShotID),
@@ -1352,6 +1356,7 @@ type ShotImageJobDTO struct {
 	PromptOriginal string   `json:"prompt_original"`
 	PromptPolished *string  `json:"prompt_polished,omitempty"`
 	OutputCount    int32    `json:"output_count"`
+	ErrorMessage   *string  `json:"error_message,omitempty"`
 	CreatedAt      string   `json:"created_at"`
 	SelfURL        string   `json:"self_url"`
 	ImagesURL      []string `json:"images_url"`
@@ -1415,6 +1420,7 @@ func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
 		PromptOriginal: job.PromptOriginal,
 		PromptPolished: job.PromptPolished,
 		OutputCount:    job.OutputCount,
+		ErrorMessage:   job.ErrorMessage,
 		CreatedAt:      job.CreatedAt.Format(time.RFC3339),
 		SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
 		ImagesURL:      []string{},
@@ -1507,6 +1513,7 @@ func (h *ShotHandler) GetImageJob(w http.ResponseWriter, r *http.Request) {
 			PromptOriginal: job.PromptOriginal,
 			PromptPolished: job.PromptPolished,
 			OutputCount:    job.OutputCount,
+			ErrorMessage:   job.ErrorMessage,
 			CreatedAt:      job.CreatedAt.Format(time.RFC3339),
 			SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
 			ImagesURL:      imageURLs,
@@ -1689,7 +1696,7 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include active image generation jobs so the client can recover job IDs after refresh.
+	// `all=true`: include queued/running/failed image generation jobs so the client can recover job IDs after refresh and show failures.
 	jobs, err := h.svc.ListActiveImageJobsByShot(r.Context(), userID, projectID, shotID, limit)
 	if err != nil {
 		switch err.Error() {
@@ -1737,6 +1744,7 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 			PromptOriginal: job.PromptOriginal,
 			PromptPolished: job.PromptPolished,
 			OutputCount:    job.OutputCount,
+			ErrorMessage:   job.ErrorMessage,
 			CreatedAt:      job.CreatedAt.Format(time.RFC3339),
 			SelfURL:        fmt.Sprintf("/api/v1/projects/%s/shots/%s/image-jobs/%s", projectID, shotID, job.ID),
 			ImagesURL:      imageURLs,
@@ -1785,6 +1793,45 @@ func (h *ShotHandler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 	response.OK(w, map[string]any{"ok": true})
 }
 
+func (h *ShotHandler) DeleteVideo(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	shotID := r.PathValue("shotId")
+	if shotID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing shotId")
+		return
+	}
+	shotVideoID := r.PathValue("videoId")
+	if shotVideoID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing videoId")
+		return
+	}
+
+	if err := h.svc.DeleteVideo(r.Context(), userID, projectID, shotID, shotVideoID); err != nil {
+		switch err.Error() {
+		case "project not found", "shot not found", "shot video not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "shot_id is required", "shot_video_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	response.OK(w, map[string]any{"ok": true})
+}
+
 type CreateShotVideoJobRequest struct {
 	Mode              string          `json:"mode"`
 	ModelID           string          `json:"model_id"`
@@ -1803,6 +1850,7 @@ type ShotVideoJobDTO struct {
 	DurationSeconds   *int32    `json:"duration_seconds,omitempty"`
 	FirstFrameImageID *string   `json:"first_frame_image_id,omitempty"`
 	LastFrameImageID  *string   `json:"last_frame_image_id,omitempty"`
+	ErrorMessage      *string   `json:"error_message,omitempty"`
 	CreatedAt         string    `json:"created_at"`
 	SelfURL           string    `json:"self_url"`
 	VideosURL         string    `json:"videos_url"`
@@ -1873,6 +1921,7 @@ func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
 		DurationSeconds:   job.DurationSeconds,
 		FirstFrameImageID: job.FirstFrameImageID,
 		LastFrameImageID:  job.LastFrameImageID,
+		ErrorMessage:      job.ErrorMessage,
 		CreatedAt:         job.CreatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, out)
@@ -1941,6 +1990,7 @@ func (h *ShotHandler) GetVideoJob(w http.ResponseWriter, r *http.Request) {
 			DurationSeconds:   job.DurationSeconds,
 			FirstFrameImageID: job.FirstFrameImageID,
 			LastFrameImageID:  job.LastFrameImageID,
+			ErrorMessage:      job.ErrorMessage,
 			CreatedAt:         job.CreatedAt.Format(time.RFC3339),
 			SelfURL:           fmt.Sprintf("/api/v1/projects/%s/shots/%s/video-jobs/%s", projectID, shotID, job.ID),
 			VideosURL:         fmt.Sprintf("/api/v1/projects/%s/shots/%s/videos", projectID, shotID),

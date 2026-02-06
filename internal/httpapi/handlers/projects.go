@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"inspoflow/internal/httpapi/middleware"
 	"inspoflow/internal/httpapi/response"
-	"inspoflow/internal/pkg/ai"
 	"inspoflow/internal/service"
 )
 
@@ -28,8 +26,10 @@ type ProjectService interface {
 	UpdateTeamMember(ctx context.Context, userID string, projectID string, memberUserID string, name *string, remark *string) (service.ProjectTeamMember, error)
 	DeleteTeamMember(ctx context.Context, userID string, projectID string, memberUserID string) error
 
-	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeID string, styleCode string) error
-	HandleParseCallback(ctx context.Context, taskID string, status string, errMsg string, result *ai.ProcessResponse) error
+	ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (service.ParseJob, error)
+	ListParseJobs(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.ParseJob, error)
+	CountParseJobs(ctx context.Context, userID string, projectID string) (int64, error)
+	GetParseJobs(ctx context.Context, userID string, projectID string, jobIDs []string) ([]service.ParseJob, error)
 }
 
 type ProjectHandler struct {
@@ -326,9 +326,10 @@ func (h *ProjectHandler) PatchTeamMember(w http.ResponseWriter, r *http.Request)
 }
 
 type ParseScriptItem struct {
-	URL       string `json:"url"`
-	EpisodeID string `json:"episode_id"`
-	StyleCode string `json:"style_code"`
+	URL       string  `json:"url"`
+	EpisodeNo int32   `json:"episode_no"`
+	Title     *string `json:"title,omitempty"`
+	StyleCode string  `json:"style_code"`
 }
 
 type ParseScriptRequest []ParseScriptItem
@@ -356,23 +357,247 @@ func (h *ProjectHandler) Parse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Loop process
-	for i, item := range req {
+	// Validate first to reduce partial enqueue.
+	for i := range req {
+		item := &req[i]
 		if item.URL == "" {
 			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: url is required", i))
 			return
 		}
-		if item.EpisodeID == "" {
-			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: episode_id is required", i))
+		if item.EpisodeNo <= 0 {
+			response.Err(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("index %d: episode_no must be > 0", i))
 			return
 		}
+		if item.Title != nil {
+			t := strings.TrimSpace(*item.Title)
+			if t == "" {
+				item.Title = nil
+			} else {
+				item.Title = &t
+			}
+		}
+	}
 
-		if err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, item.EpisodeID, item.StyleCode); err != nil {
+	type JobResult struct {
+		Index     int    `json:"index"`
+		JobID     string `json:"job_id"`
+		Status    string `json:"status"`
+		EpisodeID string `json:"episode_id"`
+		EpisodeNo int32  `json:"episode_no"`
+	}
+	out := make([]JobResult, 0, len(req))
+
+	for i, item := range req {
+		job, err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, item.EpisodeNo, item.Title, item.StyleCode)
+		if err != nil {
 			response.Err(w, http.StatusInternalServerError, "internal_error", fmt.Sprintf("index %d: %v", i, err))
 			return
 		}
+		out = append(out, JobResult{
+			Index:     i,
+			JobID:     job.ID,
+			Status:    job.Status,
+			EpisodeID: job.EpisodeID,
+			EpisodeNo: item.EpisodeNo,
+		})
 	}
-	response.OK(w, map[string]any{"ok": true})
+
+	response.OK(w, map[string]any{
+		"ok":   true,
+		"jobs": out,
+	})
+}
+
+type ParseJobDTO struct {
+	ID           string  `json:"id"`
+	Status       string  `json:"status"`
+	ScriptURL    string  `json:"script_url,omitempty"`
+	EpisodeID    string  `json:"episode_id,omitempty"`
+	StyleCode    string  `json:"style_code,omitempty"`
+	ErrorMessage *string `json:"error_message,omitempty"`
+	CreatedAt    string  `json:"created_at"`
+	StartedAt    *string `json:"started_at,omitempty"`
+	FinishedAt   *string `json:"finished_at,omitempty"`
+	UpdatedAt    *string `json:"updated_at,omitempty"`
+}
+
+func (h *ProjectHandler) ListParseJobs(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+
+	limit, offset, err := parseLimitOffset(r)
+	if err != nil {
+		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	if limit == nil {
+		defaultLimit := int32(20)
+		limit = &defaultLimit
+	}
+	if offset == nil {
+		defaultOffset := int32(0)
+		offset = &defaultOffset
+	}
+
+	items, err := h.svc.ListParseJobs(r.Context(), userID, projectID, limit, offset)
+	if err != nil {
+		switch err.Error() {
+		case "project not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "limit must be <= 20", "limit must be > 0", "offset must be >= 0", "invalid project_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	total, err := h.svc.CountParseJobs(r.Context(), userID, projectID)
+	if err != nil {
+		if err.Error() == "project not found" {
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		if err.Error() == "invalid project_id" || err.Error() == "project_id is required" {
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+
+	out := make([]ParseJobDTO, 0, len(items))
+	for _, j := range items {
+		var startedAt, finishedAt, updatedAt *string
+		if j.StartedAt != nil {
+			s := j.StartedAt.Format(time.RFC3339)
+			startedAt = &s
+		}
+		if j.FinishedAt != nil {
+			s := j.FinishedAt.Format(time.RFC3339)
+			finishedAt = &s
+		}
+		if j.UpdatedAt != nil {
+			s := j.UpdatedAt.Format(time.RFC3339)
+			updatedAt = &s
+		}
+
+		out = append(out, ParseJobDTO{
+			ID:           j.ID,
+			Status:       j.Status,
+			ScriptURL:    j.ScriptURL,
+			EpisodeID:    j.EpisodeID,
+			StyleCode:    j.StyleCode,
+			ErrorMessage: j.ErrorMessage,
+			CreatedAt:    j.CreatedAt.Format(time.RFC3339),
+			StartedAt:    startedAt,
+			FinishedAt:   finishedAt,
+			UpdatedAt:    updatedAt,
+		})
+	}
+	response.OK(w, Paginated[ParseJobDTO]{Items: out, Total: total})
+}
+
+func (h *ProjectHandler) GetParseJob(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	rawJobIDs := strings.TrimSpace(r.PathValue("jobId"))
+	if rawJobIDs == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
+		return
+	}
+
+	parts := strings.Split(rawJobIDs, ",")
+	jobIDs := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		id := strings.TrimSpace(p)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		jobIDs = append(jobIDs, id)
+	}
+	if len(jobIDs) == 0 {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing jobId")
+		return
+	}
+
+	items, err := h.svc.GetParseJobs(r.Context(), userID, projectID, jobIDs)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "job not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "job_id is required", "job_ids are required", "too many job_ids (max 100)", "invalid project_id", "invalid job_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	byID := make(map[string]service.ParseJob, len(items))
+	for _, j := range items {
+		byID[j.ID] = j
+	}
+	out := make([]ParseJobDTO, 0, len(jobIDs))
+	for _, id := range jobIDs {
+		j, ok := byID[id]
+		if !ok {
+			// Service already enforces all IDs found, but keep it defensive.
+			continue
+		}
+		var startedAt, finishedAt, updatedAt *string
+		if j.StartedAt != nil {
+			s := j.StartedAt.Format(time.RFC3339)
+			startedAt = &s
+		}
+		if j.FinishedAt != nil {
+			s := j.FinishedAt.Format(time.RFC3339)
+			finishedAt = &s
+		}
+		if j.UpdatedAt != nil {
+			s := j.UpdatedAt.Format(time.RFC3339)
+			updatedAt = &s
+		}
+		out = append(out, ParseJobDTO{
+			ID:           j.ID,
+			Status:       j.Status,
+			ScriptURL:    j.ScriptURL,
+			EpisodeID:    j.EpisodeID,
+			StyleCode:    j.StyleCode,
+			ErrorMessage: j.ErrorMessage,
+			CreatedAt:    j.CreatedAt.Format(time.RFC3339),
+			StartedAt:    startedAt,
+			FinishedAt:   finishedAt,
+			UpdatedAt:    updatedAt,
+		})
+	}
+	response.OK(w, out)
 }
 
 func mapProjectTeamMember(m service.ProjectTeamMember) ProjectTeamMemberDTO {
@@ -442,32 +667,4 @@ func parseLimitOffset(r *http.Request) (limit *int32, offset *int32, err error) 
 	}
 
 	return limit, offset, nil
-}
-
-type ParseCallbackRequest struct {
-	TaskID string              `json:"task_id"`
-	Status string              `json:"status"`
-	Error  string              `json:"error"`
-	Result *ai.ProcessResponse `json:"result"`
-}
-
-func (h *ProjectHandler) ParseCallback(w http.ResponseWriter, r *http.Request) {
-	var req ParseCallbackRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Err(w, http.StatusBadRequest, "invalid_json", "Invalid JSON body")
-		return
-	}
-
-	if req.TaskID == "" {
-		response.Err(w, http.StatusBadRequest, "invalid_request", "task_id is required")
-		return
-	}
-
-	if err := h.svc.HandleParseCallback(r.Context(), req.TaskID, req.Status, req.Error, req.Result); err != nil {
-		slog.Error("parse callback failed", "task_id", req.TaskID, "err", err)
-		response.Err(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-
-	response.OK(w, map[string]string{"status": "received"})
 }

@@ -8,10 +8,11 @@ import (
 )
 
 type Episode struct {
-	ID        string
-	EpisodeNo int32
-	Title     *string
-	CreatedAt time.Time
+	ID             string
+	EpisodeNo      int32
+	Title          *string
+	LatestParseJob *ParseJob
+	CreatedAt      time.Time
 }
 
 type EpisodeRepo interface {
@@ -20,6 +21,7 @@ type EpisodeRepo interface {
 	Delete(ctx context.Context, requesterUserID string, projectID string, episodeID string) (projectOK bool, episodeOK bool, deleted bool, err error)
 	CreateByProject(ctx context.Context, requesterUserID string, projectID string, episodeNo int32, title *string) (Episode, bool, error)
 	CreateBatchByProject(ctx context.Context, requesterUserID string, projectID string, episodeNos []int32) (items []Episode, createdCount int64, ok bool, err error)
+	UpsertTitleByProjectEpisodeNo(ctx context.Context, requesterUserID string, projectID string, episodeNo int32, title *string) (Episode, bool, error)
 	MaxEpisodeNoByProject(ctx context.Context, requesterUserID string, projectID string) (maxEpisodeNo int32, ok bool, err error)
 	Create(ctx context.Context, projectID string, episodeNo int32, title *string) (Episode, error)
 	EnsureCreated(ctx context.Context, projectID string, episodeID string) error

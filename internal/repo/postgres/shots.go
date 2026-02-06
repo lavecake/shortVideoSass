@@ -2608,10 +2608,11 @@ SELECT
   j.prompt_original,
   j.prompt_polished,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM shot_image_jobs j
 WHERE j.shot_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status)
+  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
 ORDER BY j.created_at DESC, j.id ASC
 `)
 
@@ -2638,6 +2639,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.PromptOriginal,
 			&job.PromptPolished,
 			&job.OutputCount,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
@@ -2700,10 +2702,11 @@ SELECT
   j.duration_seconds,
   j.first_frame_image_id::text,
   j.last_frame_image_id::text,
+  j.error_message,
   j.created_at
 FROM shot_video_jobs j
 WHERE j.shot_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status)
+  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
 ORDER BY j.created_at DESC, j.id ASC
 `)
 
@@ -2731,6 +2734,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.DurationSeconds,
 			&job.FirstFrameImageID,
 			&job.LastFrameImageID,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
@@ -3191,6 +3195,60 @@ RETURNING 1
 	return true, true, true, nil
 }
 
+func (r *ShotRepo) DeleteVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (projectOK bool, shotOK bool, videoOK bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM shot_videos
+WHERE id = $1::uuid
+  AND shot_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, shotVideoID, shotID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
+}
+
 func (r *ShotRepo) AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -3615,7 +3673,7 @@ WHERE s.id = $1::uuid
 		return service.ShotImageJob{}, true, false, false, err
 	}
 
-	const q = `
+const q = `
 SELECT
   j.id::text,
   j.status::text,
@@ -3623,6 +3681,7 @@ SELECT
   j.prompt_original,
   j.prompt_polished,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM shot_image_jobs j
 WHERE j.id = $1::uuid
@@ -3637,6 +3696,7 @@ WHERE j.id = $1::uuid
 		&job.PromptOriginal,
 		&job.PromptPolished,
 		&job.OutputCount,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3699,7 +3759,7 @@ WHERE s.id = $1::uuid
 		return service.ShotVideoJob{}, true, false, false, err
 	}
 
-	const q = `
+const q = `
 SELECT
   j.id::text,
   j.status::text,
@@ -3708,6 +3768,7 @@ SELECT
   j.duration_seconds,
   j.first_frame_image_id::text,
   j.last_frame_image_id::text,
+  j.error_message,
   j.created_at
 FROM shot_video_jobs j
 WHERE j.id = $1::uuid
@@ -3723,6 +3784,7 @@ WHERE j.id = $1::uuid
 		&job.DurationSeconds,
 		&job.FirstFrameImageID,
 		&job.LastFrameImageID,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

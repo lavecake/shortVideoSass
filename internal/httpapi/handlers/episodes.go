@@ -29,10 +29,11 @@ func NewEpisodeHandler(svc EpisodeService) *EpisodeHandler {
 }
 
 type EpisodeDTO struct {
-	ID        string  `json:"id"`
-	EpisodeNo int32   `json:"episode_no"`
-	Title     *string `json:"title,omitempty"`
-	CreatedAt string  `json:"created_at"`
+	ID             string       `json:"id"`
+	EpisodeNo      int32        `json:"episode_no"`
+	Title          *string      `json:"title,omitempty"`
+	LatestParseJob *ParseJobDTO `json:"latest_parse_job,omitempty"`
+	CreatedAt      string       `json:"created_at"`
 }
 
 type CreateEpisodeRequest struct {
@@ -103,11 +104,42 @@ func (h *EpisodeHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]EpisodeDTO, 0, len(items))
 	for _, e := range items {
+		var latest *ParseJobDTO
+		if e.LatestParseJob != nil {
+			var startedAt, finishedAt, updatedAt *string
+			if e.LatestParseJob.StartedAt != nil {
+				s := e.LatestParseJob.StartedAt.Format(time.RFC3339)
+				startedAt = &s
+			}
+			if e.LatestParseJob.FinishedAt != nil {
+				s := e.LatestParseJob.FinishedAt.Format(time.RFC3339)
+				finishedAt = &s
+			}
+			if e.LatestParseJob.UpdatedAt != nil {
+				s := e.LatestParseJob.UpdatedAt.Format(time.RFC3339)
+				updatedAt = &s
+			}
+
+			latest = &ParseJobDTO{
+				ID:           e.LatestParseJob.ID,
+				Status:       e.LatestParseJob.Status,
+				ScriptURL:    e.LatestParseJob.ScriptURL,
+				EpisodeID:    e.LatestParseJob.EpisodeID,
+				StyleCode:    e.LatestParseJob.StyleCode,
+				ErrorMessage: e.LatestParseJob.ErrorMessage,
+				CreatedAt:    e.LatestParseJob.CreatedAt.Format(time.RFC3339),
+				StartedAt:    startedAt,
+				FinishedAt:   finishedAt,
+				UpdatedAt:    updatedAt,
+			}
+		}
+
 		out = append(out, EpisodeDTO{
-			ID:        e.ID,
-			EpisodeNo: e.EpisodeNo,
-			Title:     e.Title,
-			CreatedAt: e.CreatedAt.Format(time.RFC3339),
+			ID:             e.ID,
+			EpisodeNo:      e.EpisodeNo,
+			Title:          e.Title,
+			LatestParseJob: latest,
+			CreatedAt:      e.CreatedAt.Format(time.RFC3339),
 		})
 	}
 	response.OK(w, Paginated[EpisodeDTO]{Items: out, Total: total})

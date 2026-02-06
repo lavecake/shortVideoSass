@@ -8,19 +8,16 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"inspoflow/internal/pkg/ai"
 )
 
 type Project struct {
-	ID           string
-	Name         string
-	AspectRatio  string
-	StyleCode    string
-	CoverURL     *string
-	ScriptStatus string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID          string
+	Name        string
+	AspectRatio string
+	StyleCode   string
+	CoverURL    *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type ProjectTeamMember struct {
@@ -33,13 +30,17 @@ type ProjectTeamMember struct {
 }
 
 type ParseJob struct {
-	ID        string
-	ProjectID string
-	ScriptURL string
-	EpisodeID string
-	StyleCode string
-	Status    string
-	CreatedAt time.Time
+	ID           string
+	ProjectID    string
+	ScriptURL    string
+	EpisodeID    string
+	StyleCode    string
+	Status       string
+	ErrorMessage *string
+	CreatedAt    time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	UpdatedAt    *time.Time
 }
 
 type ProjectRepo interface {
@@ -47,8 +48,6 @@ type ProjectRepo interface {
 	Create(ctx context.Context, ownerUserID string, name string, aspectRatio string, styleCode string, coverURL *string) (Project, error)
 	GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (Project, bool, error)
 	Update(ctx context.Context, ownerUserID string, projectID string, name *string, aspectRatio *string, styleCode *string, coverURL *string) (Project, bool, error)
-	// UpdateScriptStatus updates the script analysis status of a project.
-	UpdateScriptStatus(ctx context.Context, ownerUserID string, projectID string, status string) error
 	SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error)
 	ListTeamMembers(ctx context.Context, requesterUserID string, projectID string) ([]ProjectTeamMember, bool, error)
 	AddTeamMember(ctx context.Context, requesterUserID string, projectID string, name string, phoneE164 string, remark *string) (ProjectTeamMember, bool, error)
@@ -56,10 +55,10 @@ type ProjectRepo interface {
 	DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error)
 
 	CreateParseJob(ctx context.Context, projectID, scriptURL string, episodeID string, styleCode string) (ParseJob, error)
-	GetQueuedParseJobs(ctx context.Context, limit int) ([]ParseJob, error)
-	UpdateParseJobStatus(ctx context.Context, jobID string, status string, errMsg *string) error
-	GetParseJob(ctx context.Context, jobID string) (ParseJob, bool, error)
-	GetProjectOwnerID(ctx context.Context, projectID string) (string, error)
+	ListParseJobsByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) (items []ParseJob, ok bool, err error)
+	CountParseJobsByProject(ctx context.Context, requesterUserID string, projectID string) (total int64, ok bool, err error)
+	GetParseJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (item ParseJob, projectOK bool, jobOK bool, err error)
+	ListParseJobsByIDs(ctx context.Context, requesterUserID string, projectID string, jobIDs []string) (items []ParseJob, ok bool, err error)
 }
 
 type ProjectService struct {
@@ -67,16 +66,14 @@ type ProjectService struct {
 	settingRepo SettingRepo
 	episodeRepo EpisodeRepo
 	shotRepo    ShotRepo
-	ai          *ai.Client
 }
 
-func NewProjectService(repo ProjectRepo, settingRepo SettingRepo, episodeRepo EpisodeRepo, shotRepo ShotRepo, aiClient *ai.Client) *ProjectService {
+func NewProjectService(repo ProjectRepo, settingRepo SettingRepo, episodeRepo EpisodeRepo, shotRepo ShotRepo) *ProjectService {
 	return &ProjectService{
 		repo:        repo,
 		settingRepo: settingRepo,
 		episodeRepo: episodeRepo,
 		shotRepo:    shotRepo,
-		ai:          aiClient,
 	}
 }
 
@@ -357,13 +354,21 @@ func (s *ProjectService) UpdateTeamMember(ctx context.Context, userID string, pr
 	return item, nil
 }
 
-func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeID string, styleCode string) error {
+func (s *ProjectService) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (ParseJob, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return errors.New("project_id is required")
+		return ParseJob{}, errors.New("project_id is required")
 	}
-	if episodeID == "" {
-		return errors.New("episode_id is required")
+	if episodeNo <= 0 {
+		return ParseJob{}, errors.New("episode_no must be > 0")
+	}
+	if title != nil {
+		t := strings.TrimSpace(*title)
+		if t == "" {
+			title = nil
+		} else {
+			title = &t
+		}
 	}
 
 	start := time.Now()
@@ -371,8 +376,9 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 		"parse script started",
 		"user_id", strings.TrimSpace(userID),
 		"project_id", projectID,
-		"episode_id", episodeID,
+		"episode_no", episodeNo,
 		"style_code", styleCode,
+		"has_title", title != nil,
 		"script_url", redactURLForLog(scriptURL),
 	)
 
@@ -380,146 +386,115 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	_, ok, err := s.repo.GetByIDAndOwner(ctx, userID, projectID)
 	if err != nil {
 		slog.Error("parse script failed", "stage", "check_project", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
-		return fmt.Errorf("check project: %w", err)
+		return ParseJob{}, fmt.Errorf("check project: %w", err)
 	}
 	if !ok {
 		slog.Warn("parse script rejected", "stage", "check_project", "project_id", projectID, "reason", "not_found_or_denied", "took_ms", time.Since(start).Milliseconds())
-		return errors.New("project not found or permission denied")
+		return ParseJob{}, errors.New("project not found or permission denied")
+	}
+
+	// 1. Ensure episode exists (idempotent by (project_id, episode_no))
+	eps, _, episodeOK, err := s.episodeRepo.CreateBatchByProject(ctx, userID, projectID, []int32{episodeNo})
+	if err != nil {
+		slog.Error("parse script failed", "stage", "ensure_episode", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
+		return ParseJob{}, fmt.Errorf("ensure episode: %w", err)
+	}
+	if !episodeOK || len(eps) == 0 {
+		slog.Warn("parse script rejected", "stage", "ensure_episode", "project_id", projectID, "episode_no", episodeNo, "reason", "not_found_or_denied", "took_ms", time.Since(start).Milliseconds())
+		return ParseJob{}, errors.New("project not found or permission denied")
+	}
+	episodeID := eps[0].ID
+
+	// 1.5. Update episode title if provided.
+	if title != nil {
+		if _, ok, err := s.episodeRepo.UpsertTitleByProjectEpisodeNo(ctx, userID, projectID, episodeNo, title); err != nil {
+			slog.Error("parse script failed", "stage", "set_episode_title", "project_id", projectID, "episode_no", episodeNo, "err", err, "took_ms", time.Since(start).Milliseconds())
+			return ParseJob{}, fmt.Errorf("set episode title: %w", err)
+		} else if !ok {
+			slog.Warn("parse script rejected", "stage", "set_episode_title", "project_id", projectID, "episode_no", episodeNo, "reason", "not_found_or_denied", "took_ms", time.Since(start).Milliseconds())
+			return ParseJob{}, errors.New("project not found or permission denied")
+		}
 	}
 
 	// 1. Create Parse Job
-	_, err = s.repo.CreateParseJob(ctx, projectID, scriptURL, episodeID, styleCode)
+	job, err := s.repo.CreateParseJob(ctx, projectID, scriptURL, episodeID, styleCode)
 	if err != nil {
 		slog.Error("parse script failed", "stage", "create_job", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
-		return fmt.Errorf("create job: %w", err)
+		return ParseJob{}, fmt.Errorf("create job: %w", err)
 	}
-	slog.Info("parse script scheduled", "project_id", projectID, "job_id", "TODO", "took_ms", time.Since(start).Milliseconds())
-	return nil
+	slog.Info("parse script scheduled", "project_id", projectID, "job_id", job.ID, "took_ms", time.Since(start).Milliseconds())
+	return job, nil
 }
 
-func (s *ProjectService) processParseResult(ctx context.Context, userID string, projectID string, episodeID string, resp *ai.ProcessResponse) error {
-	start := time.Now()
-
-	// 2. Save Entities (Settings)
-	entityIDMap := make(map[string]string)
-	for key, ent := range resp.Entities {
-		var settingType string
-		switch strings.ToLower(ent.Type) {
-		case "character":
-			settingType = "character"
-		case "scene":
-			settingType = "scene"
-		case "prop", "item":
-			settingType = "item"
-		default:
-			continue
-		}
-
-		var prompt *string
-		if resp.Prompts != nil {
-			if p, ok := resp.Prompts.Entities[key]; ok {
-				if len(p.AssetPrompts) > 0 {
-					first := p.AssetPrompts[0]
-					if first != "" {
-						prompt = &first
-					}
-				}
-			}
-		}
-
-		sEnt, err := s.settingRepo.Upsert(ctx, projectID, settingType, ent.Name, &ent.Brief, prompt)
-		if err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "save_entity", "project_id", projectID, "entity_name", ent.Name, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("save entity %s: %w", ent.Name, err)
-		}
-		entityIDMap[key] = sEnt.ID
+func (s *ProjectService) ListParseJobs(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]ParseJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	if limit != nil && *limit > 20 {
+		return nil, errors.New("limit must be <= 20")
+	}
+	if limit != nil && *limit <= 0 {
+		return nil, errors.New("limit must be > 0")
+	}
+	if offset != nil && *offset < 0 {
+		return nil, errors.New("offset must be >= 0")
 	}
 
-	// 3. Upsert Episode
-	if err := s.episodeRepo.EnsureCreated(ctx, projectID, episodeID); err != nil {
-		slog.Error("parse script failed", "stage", "ensure_episode", "project_id", projectID, "episode_id", episodeID, "err", err)
-		return fmt.Errorf("ensure episode: %w", err)
+	items, ok, err := s.repo.ListParseJobsByProject(ctx, userID, projectID, limit, offset)
+	if err != nil {
+		return nil, err
 	}
-
-	// 4. Delete existing shots for this episode
-	if err := s.shotRepo.DeleteByEpisodeID(ctx, projectID, episodeID); err != nil {
-		slog.Error("parse script failed", "stage", "delete_shots", "project_id", projectID, "episode_id", episodeID, "err", err)
-		return fmt.Errorf("delete shots: %w", err)
+	if !ok {
+		return nil, errors.New("project not found")
 	}
+	return items, nil
+}
 
-	// 5. Create Shots
-	for _, shot := range resp.Shots {
-		var promptVideo, promptFirstFrame, promptLastFrame *string
-		var duration *float64
+func (s *ProjectService) CountParseJobs(ctx context.Context, userID string, projectID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, errors.New("project_id is required")
+	}
+	total, ok, err := s.repo.CountParseJobsByProject(ctx, userID, projectID)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, errors.New("project not found")
+	}
+	return total, nil
+}
 
-		if resp.Prompts != nil && resp.Prompts.Shots != nil {
-			if p, ok := resp.Prompts.Shots[shot.ID]; ok {
-				if p.VideoPrompt != "" {
-					promptVideo = &p.VideoPrompt
-				}
-				if p.FirstFrame != "" {
-					promptFirstFrame = &p.FirstFrame
-				}
-				if p.LastFrame != "" {
-					promptLastFrame = &p.LastFrame
-				}
-				d := p.Duration
-				duration = &d
-			}
-		}
-
-		if duration == nil {
-			d := shot.Duration
-			duration = &d
-		}
-
-		desc := shot.VisualDescription
-		if shot.Dialogue != "" {
-			desc += "\n\nDialogue: " + shot.Dialogue
-		}
-
-		// Use s.shotRepo.Create (Line 58 in service/shots.go)
-		created, err := s.shotRepo.Create(ctx, episodeID, int32(shot.Sequence), nil, &desc, duration, promptVideo, promptFirstFrame, promptLastFrame)
-		if err != nil {
-			_ = s.repo.UpdateScriptStatus(ctx, userID, projectID, "failed")
-			slog.Error("parse script failed", "stage", "create_shot", "project_id", projectID, "episode_id", episodeID, "shot_id", shot.ID, "err", err, "took_ms", time.Since(start).Milliseconds())
-			return fmt.Errorf("create shot %s: %w", shot.ID, err)
-		}
-
-		// Link Entities
-		var sceneIDs []string
-		var charIDs []string
-		var itemIDs []string
-
-		for _, ref := range shot.EntityRefs {
-			if dbID, ok := entityIDMap[ref]; ok {
-				if ent, ok := resp.Entities[ref]; ok {
-					switch strings.ToLower(ent.Type) {
-					case "character":
-						charIDs = append(charIDs, dbID)
-					case "scene":
-						sceneIDs = append(sceneIDs, dbID)
-					case "prop", "item":
-						itemIDs = append(itemIDs, dbID)
-					}
-				}
-			}
-		}
-
-		if len(sceneIDs) > 0 {
-			_, _, _ = s.shotRepo.ReplaceScenes(ctx, userID, projectID, created.ID, sceneIDs)
-		}
-		if len(charIDs) > 0 {
-			_, _, _ = s.shotRepo.ReplaceCharacters(ctx, userID, projectID, created.ID, charIDs)
-		}
-		if len(itemIDs) > 0 {
-			_, _, _ = s.shotRepo.ReplaceItems(ctx, userID, projectID, created.ID, itemIDs)
+func (s *ProjectService) GetParseJobs(ctx context.Context, userID string, projectID string, jobIDs []string) ([]ParseJob, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+	if len(jobIDs) == 0 {
+		return nil, errors.New("job_ids are required")
+	}
+	if len(jobIDs) > 100 {
+		return nil, errors.New("too many job_ids (max 100)")
+	}
+	for i := range jobIDs {
+		jobIDs[i] = strings.TrimSpace(jobIDs[i])
+		if jobIDs[i] == "" {
+			return nil, errors.New("job_id is required")
 		}
 	}
 
-	slog.Info("parse script callback processed", "project_id", projectID, "episode_id", episodeID, "shots_count", len(resp.Shots), "took_ms", time.Since(start).Milliseconds())
-	return nil
+	items, ok, err := s.repo.ListParseJobsByIDs(ctx, userID, projectID, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("project not found")
+	}
+	if len(items) != len(jobIDs) {
+		return nil, errors.New("job not found")
+	}
+	return items, nil
 }
 
 func redactURLForLog(raw string) string {
@@ -534,89 +509,4 @@ func redactURLForLog(raw string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
-}
-
-func (s *ProjectService) ProcessPendingParseJobs(ctx context.Context, callbackBaseURL string) error {
-	jobs, err := s.repo.GetQueuedParseJobs(ctx, 10) // batch size 10
-	if err != nil {
-		return err
-	}
-	if len(jobs) == 0 {
-		return nil
-	}
-
-	for _, job := range jobs {
-		// Update to running
-		if err := s.repo.UpdateParseJobStatus(ctx, job.ID, "running", nil); err != nil {
-			slog.Error("failed to update job status running", "job_id", job.ID, "err", err)
-			continue
-		}
-
-		// Call AI
-		req := ai.ProcessAsyncRequest{
-			Text:              job.ScriptURL,
-			EpisodeTitle:      job.EpisodeID, // Use EpisodeID as title/identifier
-			Genre:             job.StyleCode,
-			ShotStyle:         "faithful",
-			LLMProvider:       "openrouter",
-			ThinkingLevel:     "minimal",
-			IncludePrompts:    true,
-			IncludeViewerJSON: false,
-			TaskID:            job.ID,
-			CallbackURL:       callbackBaseURL + "/api/v1/projects/parse/callback",
-		}
-		if req.Genre == "" {
-			req.Genre = "anime"
-		}
-
-		if err := s.ai.ProcessScriptAsync(ctx, req); err != nil {
-			msg := err.Error()
-			_ = s.repo.UpdateParseJobStatus(ctx, job.ID, "failed", &msg)
-			slog.Error("failed to call ai async", "job_id", job.ID, "err", err)
-			continue
-		}
-	}
-	return nil
-}
-
-func (s *ProjectService) HandleParseCallback(ctx context.Context, taskID string, status string, errMsg string, result *ai.ProcessResponse) error {
-	job, ok, err := s.repo.GetParseJob(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", taskID)
-	}
-
-	if status != "completed" && status != "succeeded" {
-		msg := errMsg
-		if msg == "" {
-			msg = fmt.Sprintf("ai reported status: %s", status)
-		}
-		// Mark failed.
-		return s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
-	}
-
-	// Process result
-	ownerID, err := s.repo.GetProjectOwnerID(ctx, job.ProjectID)
-	if err != nil {
-		msg := fmt.Sprintf("failed to get project owner: %v", err)
-		_ = s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
-		return err
-	}
-
-	// We must parse the result even if result is nil?
-	// If status succeeded, result should be present.
-	if result == nil {
-		msg := "succeeded but result is nil"
-		_ = s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
-		return errors.New(msg)
-	}
-
-	if err := s.processParseResult(ctx, ownerID, job.ProjectID, job.EpisodeID, result); err != nil {
-		msg := err.Error()
-		return s.repo.UpdateParseJobStatus(ctx, taskID, "failed", &msg)
-	}
-
-	return s.repo.UpdateParseJobStatus(ctx, taskID, "succeeded", nil)
 }

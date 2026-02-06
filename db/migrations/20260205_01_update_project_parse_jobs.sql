@@ -8,10 +8,3 @@ ALTER TABLE project_parse_jobs
 COMMENT ON COLUMN project_parse_jobs.script_url IS 'Script file URL';
 COMMENT ON COLUMN project_parse_jobs.episode_no IS 'Episode number';
 COMMENT ON COLUMN project_parse_jobs.style_code IS 'Style code (e.g. anime)';
-
--- Down
-ALTER TABLE project_parse_jobs
-  DROP COLUMN IF EXISTS script_url,
-  DROP COLUMN IF EXISTS episode_no,
-  DROP COLUMN IF EXISTS style_code,
-  DROP COLUMN IF EXISTS updated_at;

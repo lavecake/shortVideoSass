@@ -13,7 +13,6 @@ import (
 	"inspoflow/internal/httpapi"
 	"inspoflow/internal/repo/postgres"
 	"inspoflow/internal/service"
-	"inspoflow/internal/worker"
 )
 
 func NewServer(ctx context.Context, cfg config.Config) (*http.Server, func(), error) {
@@ -49,19 +48,6 @@ func NewServer(ctx context.Context, cfg config.Config) (*http.Server, func(), er
 	repos := postgres.New(pool)
 	services := service.New(repos, jwtSigner, cfg)
 
-	// Initialize projectSvc explicitly for the worker
-	projectSvc := service.NewProjectService(
-		repos.Projects,
-		repos.Settings,
-		repos.Episodes,
-		repos.Shots,
-		services.AI, // Assuming services.AI provides the AI client
-	)
-
-	// Start Cron Worker
-	cron := worker.NewCronWorker(projectSvc, cfg.PublicURL)
-	cron.Start()
-
 	handler := httpapi.NewRouter(services, jwtSigner)
 
 	go services.Payments.RunAlipayReconcileLoop(ctx)
@@ -73,7 +59,6 @@ func NewServer(ctx context.Context, cfg config.Config) (*http.Server, func(), er
 	}
 
 	cleanup := func() {
-		cron.Stop() // Stop the cron worker
 		_ = srv.Close()
 		closePool()
 	}

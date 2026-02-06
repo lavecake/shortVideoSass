@@ -464,6 +464,10 @@ CREATE TABLE IF NOT EXISTS project_parse_jobs (
 CREATE INDEX IF NOT EXISTS project_parse_jobs_project_created_idx
   ON project_parse_jobs (project_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS project_parse_jobs_status_created_idx
+  ON project_parse_jobs (status, created_at ASC)
+  WHERE status = 'queued'::job_status;
+
 CREATE TABLE IF NOT EXISTS settings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1017,20 +1021,6 @@ COMMENT ON COLUMN payment_refunds.provider_refund_response IS '三方退款响�
 COMMENT ON COLUMN payment_refunds.created_at IS '创建时间。';
 COMMENT ON COLUMN payment_refunds.updated_at IS '更新时间。';
 COMMENT ON COLUMN payment_refunds.succeeded_at IS '退款成功时间（本系统记录，可选）。';
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'project_script_status') THEN
-    CREATE TYPE project_script_status AS ENUM ('not_parsed', 'parsed', 'failed');
-  END IF;
-END $$;
-
-COMMENT ON TYPE project_script_status IS '剧本解析状态：not_parsed未解析、parsed解析成功、failed解析失败。';
-
-ALTER TABLE projects
-  ADD COLUMN IF NOT EXISTS script_status project_script_status NOT NULL DEFAULT 'not_parsed';
-
-COMMENT ON COLUMN projects.script_status IS '剧本解析状态。:not_parsed, parsed, failed';
 
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS duration numeric(4,2), -- duration in seconds, e.g. 5.50

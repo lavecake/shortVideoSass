@@ -31,6 +31,7 @@ type shotServiceStub struct {
 	getVideoJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
+	deleteVideoFn         func(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
@@ -173,6 +174,12 @@ func (s *shotServiceStub) GetVideoJob(ctx context.Context, userID string, projec
 }
 func (s *shotServiceStub) DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error {
 	panic("not implemented")
+}
+func (s *shotServiceStub) DeleteVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error {
+	if s.deleteVideoFn == nil {
+		return nil
+	}
+	return s.deleteVideoFn(ctx, userID, projectID, shotID, shotVideoID)
 }
 func (s *shotServiceStub) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, error) {
 	panic("not implemented")

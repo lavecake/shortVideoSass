@@ -57,6 +57,7 @@ type ShotRepo interface {
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
+	DeleteVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (projectOK bool, shotOK bool, videoOK bool, err error)
 	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (ShotVideo, bool, bool, bool, error)
 	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, error)
 }
@@ -131,6 +132,7 @@ type ShotImageJob struct {
 	PromptOriginal string
 	PromptPolished *string
 	OutputCount    int32
+	ErrorMessage   *string
 	CreatedAt      time.Time
 }
 
@@ -142,6 +144,7 @@ type ShotVideoJob struct {
 	DurationSeconds   *int32
 	FirstFrameImageID *string
 	LastFrameImageID  *string
+	ErrorMessage      *string
 	CreatedAt         time.Time
 }
 
@@ -873,6 +876,17 @@ func (s *ShotService) ListActiveVideoJobsByShot(ctx context.Context, userID stri
 		return nil, errors.New("shot not found")
 	}
 
+	for i := range items {
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
+	}
+
 	return items, nil
 }
 
@@ -1000,6 +1014,14 @@ func (s *ShotService) ListActiveImageJobsByShot(ctx context.Context, userID stri
 				items[i].PromptPolished = &p
 			}
 		}
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
 	}
 
 	return items, nil
@@ -1087,6 +1109,14 @@ func (s *ShotService) CreateImageJob(ctx context.Context, userID string, project
 			job.PromptPolished = nil
 		} else {
 			job.PromptPolished = &p
+		}
+	}
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
 		}
 	}
 	return job, nil
@@ -1235,6 +1265,14 @@ func (s *ShotService) GetVideoJob(ctx context.Context, userID string, projectID 
 	if !jobOK {
 		return ShotVideoJob{}, errors.New("shot video job not found")
 	}
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
+		}
+	}
 	return job, nil
 }
 
@@ -1264,6 +1302,36 @@ func (s *ShotService) DeleteImage(ctx context.Context, userID string, projectID 
 	}
 	if !imageOK {
 		return errors.New("shot image not found")
+	}
+	return nil
+}
+
+func (s *ShotService) DeleteVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return errors.New("shot_id is required")
+	}
+	shotVideoID = strings.TrimSpace(shotVideoID)
+	if shotVideoID == "" {
+		return errors.New("shot_video_id is required")
+	}
+
+	projectOK, shotOK, videoOK, err := s.repo.DeleteVideo(ctx, userID, projectID, shotID, shotVideoID)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !shotOK {
+		return errors.New("shot not found")
+	}
+	if !videoOK {
+		return errors.New("shot video not found")
 	}
 	return nil
 }

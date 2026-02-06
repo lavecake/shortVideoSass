@@ -562,30 +562,70 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                    example: true
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseScriptResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
         "400":
           $ref: "#/components/responses/BusinessError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  /api/v1/projects/parse/callback:
-    post:
+  /api/v1/projects/{projectId}/parse-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
       tags: [Projects]
-      summary: Script processing callback
-      description: Internal callback from AI service.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ParseCallbackRequest"
+      summary: List parse jobs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseJobs"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/parse-jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Projects]
+      summary: Get parse job
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseJobItems"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/team-members:
     parameters:
@@ -1107,7 +1147,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
           schema:
             type: boolean
         - name: selected
@@ -1284,6 +1324,7 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/episodes/batch:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1766,7 +1807,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
           schema:
             type: boolean
         - name: limit
@@ -1878,7 +1919,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
           schema:
             type: boolean
         - name: limit
@@ -1905,6 +1946,26 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotVideos"
                   - $ref: "#/components/schemas/EnvelopeShotVideosAll"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/shots/{shotId}/videos/{videoId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+      - $ref: "#/components/parameters/ShotVideoId"
+    delete:
+      tags: [Shots]
+      summary: Delete shot video
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/shots/{shotId}/adopted-video:
@@ -2161,6 +2222,13 @@ components:
       schema:
         type: string
       description: Shot image UUID
+    ShotVideoId:
+      name: videoId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Shot video UUID
 
   responses:
     BusinessError:
@@ -2775,6 +2843,11 @@ components:
         title:
           type: string
           nullable: true
+        latest_parse_job:
+          description: Latest parse job for this episode (nullable if never parsed).
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ParseJob"
         created_at:
           type: string
           format: date-time
@@ -2807,6 +2880,99 @@ components:
           type: integer
           format: int64
           minimum: 0
+
+    ParseJob:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        script_url:
+          type: string
+          nullable: true
+        episode_id:
+          type: string
+          nullable: true
+        style_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ParseJobPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParseJob"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+
+    EnvelopeParseJob:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseJob"
+
+    EnvelopeParseJobs:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseJobPage"
+
+    EnvelopeParseJobItems:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          description: Parse jobs for the requested jobId(s) (comma-separated supported).
+          items:
+            $ref: "#/components/schemas/ParseJob"
     EpisodeBatchResult:
       type: object
       required: [items, created_count, skipped_count]
@@ -3499,6 +3665,10 @@ components:
           nullable: true
         output_count:
           type: integer
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -3597,6 +3767,10 @@ components:
         last_frame_image_id:
           type: string
           nullable: true
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -3611,14 +3785,18 @@ components:
 
     ParseScriptItem:
       type: object
-      required: [url]
+      required: [url, episode_no]
       properties:
         url:
           type: string
           description: Script text file URL (e.g. from /common/upload).
-        episode_id:
+        episode_no:
+          type: integer
+          minimum: 1
+          description: Episode number (starts from 1). If the episode doesn't exist, it will be created during parse.
+        title:
           type: string
-          description: Episode ID (UUID) to parse into.
+          description: Optional episode title to be saved into episodes.title.
           nullable: true
         style_code:
           type: string
@@ -3630,6 +3808,54 @@ components:
       type: array
       items:
         $ref: "#/components/schemas/ParseScriptItem"
+
+    ParseScriptJobResult:
+      type: object
+      required: [index, job_id, status, episode_id, episode_no]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          description: Index in the request list.
+        job_id:
+          type: string
+          description: Created parse job ID (UUID).
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        episode_id:
+          type: string
+          description: Target episode ID (UUID).
+        episode_no:
+          type: integer
+          minimum: 1
+          description: Target episode number.
+
+    ParseScriptResponse:
+      type: object
+      required: [ok, jobs]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParseScriptJobResult"
+
+    EnvelopeParseScriptResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseScriptResponse"
 
     EnvelopeShotVideoJob:
       type: object
@@ -3919,6 +4145,10 @@ components:
           type: string
         output_count:
           type: integer
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -4077,19 +4307,6 @@ components:
         description:
           type: string
           description: Polish instruction
-
-    ParseCallbackRequest:
-      type: object
-      required: [task_id, status]
-      properties:
-        task_id:
-          type: string
-        status:
-          type: string
-        error:
-          type: string
-        result:
-          type: object
 
     PolishStoryboardRequest:
       type: object
