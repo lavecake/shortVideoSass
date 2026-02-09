@@ -32,8 +32,8 @@ type ShotService interface {
 	ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error)
 	CountVideos(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	ListActiveVideoJobsByShot(ctx context.Context, userID string, projectID string, shotID string, limit *int32) ([]service.ShotVideoJob, error)
-	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
-	CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error)
+	ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string) (int64, error)
 	ListImages(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error)
 	CountImages(ctx context.Context, userID string, projectID string, shotID string) (int64, error)
 	AttachImageByURL(ctx context.Context, userID string, projectID string, shotID string, url string) (service.ShotImage, error)
@@ -1224,6 +1224,11 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 		return
 	}
 
+	var query *string
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		query = &q
+	}
+
 	limit, offset, err := parseLimitOffset(r)
 	if err != nil {
 		response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -1238,7 +1243,7 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 		offset = &defaultOffset
 	}
 
-	items, err := h.svc.ListAdoptedVideosByProject(r.Context(), userID, projectID, limit, offset)
+	items, err := h.svc.ListAdoptedVideosByProject(r.Context(), userID, projectID, query, limit, offset)
 	if err != nil {
 		switch err.Error() {
 		case "project not found":
@@ -1247,19 +1252,25 @@ func (h *ShotHandler) ListAdoptedVideosByProject(w http.ResponseWriter, r *http.
 		case "project_id is required":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
+		case "query must be <= 100 characters":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
 		default:
 			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
 			return
 		}
 	}
 
-	total, err := h.svc.CountAdoptedVideosByProject(r.Context(), userID, projectID)
+	total, err := h.svc.CountAdoptedVideosByProject(r.Context(), userID, projectID, query)
 	if err != nil {
 		switch err.Error() {
 		case "project not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
 		case "project_id is required":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		case "query must be <= 100 characters":
 			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		default:

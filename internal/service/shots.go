@@ -47,8 +47,8 @@ type ShotRepo interface {
 	InsertRelativeByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (Shot, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	CountVideos(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
-	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
-	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
+	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
+	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string) (int64, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
 	CountImages(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
 	AttachUploadedImageByURL(ctx context.Context, requesterUserID string, projectID string, shotID string, url string) (ShotImage, bool, bool, error)
@@ -311,13 +311,25 @@ func (s *ShotService) CountImages(ctx context.Context, userID string, projectID 
 	return total, nil
 }
 
-func (s *ShotService) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+func (s *ShotService) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return 0, errors.New("project_id is required")
 	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return 0, errors.New("query must be <= 100 characters")
+			}
+			q = escapeLikePattern(q)
+			query = &q
+		}
+	}
 
-	total, ok, err := s.repo.CountAdoptedVideosByProject(ctx, userID, projectID)
+	total, ok, err := s.repo.CountAdoptedVideosByProject(ctx, userID, projectID, query)
 	if err != nil {
 		return 0, err
 	}
@@ -951,10 +963,22 @@ func (s *ShotService) ListActiveVideoJobsByShot(ctx context.Context, userID stri
 	return items, nil
 }
 
-func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
+func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
+	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return nil, errors.New("query must be <= 100 characters")
+			}
+			q = escapeLikePattern(q)
+			query = &q
+		}
 	}
 	if limit != nil && *limit > 20 {
 		return nil, errors.New("limit must be <= 20")
@@ -966,7 +990,7 @@ func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID str
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, projectOK, err := s.repo.ListAdoptedVideosByProject(ctx, userID, projectID, limit, offset)
+	items, projectOK, err := s.repo.ListAdoptedVideosByProject(ctx, userID, projectID, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}

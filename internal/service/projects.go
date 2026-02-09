@@ -188,15 +188,6 @@ func normalizeOptionalHTTPSURL(raw *string) (*string, error) {
 	return normalizeOptionalHTTPSURLForField(raw, "cover_url")
 }
 
-func escapeLikePattern(s string) string {
-	// Escape characters that have special meaning in LIKE/ILIKE patterns.
-	// We use `ESCAPE '\'` in SQL, so a single backslash escapes `%` and `_`.
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
-}
-
 func normalizeOptionalHTTPSURLForField(raw *string, field string) (*string, error) {
 	if raw == nil {
 		return nil, nil

@@ -2018,6 +2018,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          description: Filter by shot description or shot settings (scene/character/item name).
+          schema:
+            type: string
+            maxLength: 100
         - name: limit
           in: query
           required: false
