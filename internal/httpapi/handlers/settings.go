@@ -57,10 +57,12 @@ type SettingDTO struct {
 
 type SettingImageDTO struct {
 	ID         string  `json:"id"`
-	AssetID    string  `json:"asset_id"`
+	AssetID    *string `json:"asset_id"`
 	URL        *string `json:"url,omitempty"`
 	Source     string  `json:"source"`
 	IsSelected bool    `json:"is_selected"`
+	Status     string  `json:"status"`
+	Error      *string `json:"error,omitempty"`
 	CreatedAt  string  `json:"created_at"`
 }
 
@@ -188,6 +190,8 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 					URL:        img.URL,
 					Source:     img.Source,
 					IsSelected: img.IsSelected,
+					Status:     img.Status,
+					Error:      img.Error,
 					CreatedAt:  img.CreatedAt.Format(time.RFC3339),
 				})
 			}
@@ -245,17 +249,19 @@ func (h *SettingHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(item.Images) > 0 {
 		out.Images = make([]SettingImageDTO, 0, len(item.Images))
-		for _, img := range item.Images {
-			out.Images = append(out.Images, SettingImageDTO{
-				ID:         img.ID,
-				AssetID:    img.AssetID,
-				URL:        img.URL,
-				Source:     img.Source,
-				IsSelected: img.IsSelected,
-				CreatedAt:  img.CreatedAt.Format(time.RFC3339),
-			})
+			for _, img := range item.Images {
+				out.Images = append(out.Images, SettingImageDTO{
+					ID:         img.ID,
+					AssetID:    img.AssetID,
+					URL:        img.URL,
+					Source:     img.Source,
+					IsSelected: img.IsSelected,
+					Status:     img.Status,
+					Error:      img.Error,
+					CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+				})
+			}
 		}
-	}
 
 	response.OK(w, out)
 }
@@ -686,6 +692,8 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 			URL:        img.URL,
 			Source:     img.Source,
 			IsSelected: img.IsSelected,
+			Status:     img.Status,
+			Error:      img.Error,
 			CreatedAt:  img.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -695,7 +703,7 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include queued/running/failed generation jobs so the client can recover job IDs after refresh and show failures.
+	// `all=true`: include queued/running generation jobs so the client can recover job IDs after refresh.
 	jobs, err := h.svc.ListActiveGenerationJobsBySetting(r.Context(), userID, projectID, settingID, limit)
 	if err != nil {
 		switch err.Error() {
@@ -809,6 +817,8 @@ func (h *SettingHandler) PostImage(w http.ResponseWriter, r *http.Request) {
 		URL:        img.URL,
 		Source:     img.Source,
 		IsSelected: img.IsSelected,
+		Status:     img.Status,
+		Error:      img.Error,
 		CreatedAt:  img.CreatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, out)

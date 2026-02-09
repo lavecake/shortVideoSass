@@ -1052,9 +1052,11 @@ func (h *ShotHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 type ShotVideoDTO struct {
 	ID        string  `json:"id"`
-	AssetID   string  `json:"asset_id"`
+	AssetID   *string `json:"asset_id"`
 	URL       *string `json:"url,omitempty"`
 	JobID     *string `json:"job_id,omitempty"`
+	Status    string  `json:"status"`
+	Error     *string `json:"error,omitempty"`
 	CreatedAt string  `json:"created_at"`
 }
 
@@ -1149,6 +1151,8 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 			AssetID:   v.AssetID,
 			URL:       v.URL,
 			JobID:     v.JobID,
+			Status:    v.Status,
+			Error:     v.Error,
 			CreatedAt: v.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -1158,7 +1162,7 @@ func (h *ShotHandler) ListVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include queued/running/failed video generation jobs so the client can recover job IDs after refresh and show failures.
+	// `all=true`: include queued/running video generation jobs so the client can recover job IDs after refresh.
 	jobs, err := h.svc.ListActiveVideoJobsByShot(r.Context(), userID, projectID, shotID, limit)
 	if err != nil {
 		switch err.Error() {
@@ -1541,10 +1545,12 @@ func (h *ShotHandler) GetImageJob(w http.ResponseWriter, r *http.Request) {
 
 type ShotImageDTO struct {
 	ID        string  `json:"id"`
-	AssetID   string  `json:"asset_id"`
+	AssetID   *string `json:"asset_id"`
 	URL       *string `json:"url,omitempty"`
 	Source    string  `json:"source"`
 	JobID     *string `json:"job_id,omitempty"`
+	Status    string  `json:"status"`
+	Error     *string `json:"error,omitempty"`
 	CreatedAt string  `json:"created_at"`
 }
 
@@ -1612,6 +1618,8 @@ func (h *ShotHandler) PostImage(w http.ResponseWriter, r *http.Request) {
 		URL:       img.URL,
 		Source:    img.Source,
 		JobID:     img.JobID,
+		Status:    img.Status,
+		Error:     img.Error,
 		CreatedAt: img.CreatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, out)
@@ -1703,6 +1711,8 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 			URL:       img.URL,
 			Source:    img.Source,
 			JobID:     img.JobID,
+			Status:    img.Status,
+			Error:     img.Error,
 			CreatedAt: img.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -1712,7 +1722,7 @@ func (h *ShotHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `all=true`: include queued/running/failed image generation jobs so the client can recover job IDs after refresh and show failures.
+	// `all=true`: include queued/running image generation jobs so the client can recover job IDs after refresh.
 	jobs, err := h.svc.ListActiveImageJobsByShot(r.Context(), userID, projectID, shotID, limit)
 	if err != nil {
 		switch err.Error() {

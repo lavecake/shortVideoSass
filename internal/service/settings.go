@@ -34,10 +34,12 @@ type Setting struct {
 
 type SettingImage struct {
 	ID         string
-	AssetID    string
+	AssetID    *string
 	URL        *string
 	Source     string
 	IsSelected bool
+	Status     string
+	Error      *string
 	CreatedAt  time.Time
 }
 

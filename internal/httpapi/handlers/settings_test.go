@@ -239,8 +239,8 @@ func TestGetSettingDetail_ImagesPresentWhenNonEmpty(t *testing.T) {
 				CreatedAt: ts,
 				UpdatedAt: ts,
 				Images: []service.SettingImage{
-					{ID: "img1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: true, CreatedAt: ts},
-					{ID: "img2", AssetID: "a2", URL: &url2, Source: "generated", IsSelected: false, CreatedAt: ts},
+					{ID: "img1", AssetID: ptr("a1"), URL: &url1, Source: "generated", IsSelected: true, Status: "succeeded", CreatedAt: ts},
+					{ID: "img2", AssetID: ptr("a2"), URL: &url2, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
 				},
 			}, nil
 		},
@@ -294,7 +294,7 @@ func TestListSettingImages_DefaultReturnsArray(t *testing.T) {
 				t.Fatalf("offset=%v, want 0", offset)
 			}
 			return []service.SettingImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
+				{ID: "i1", AssetID: ptr("a1"), URL: &url1, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
 			}, nil
 		},
 		countImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
@@ -334,10 +334,10 @@ func TestListSettingImages_DefaultReturnsArray(t *testing.T) {
 	if len(env.Data.Items) != 1 {
 		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
 	}
-	if env.Data.Items[0].ID != "i1" || env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
-		t.Fatalf("unexpected image: %#v", env.Data.Items[0])
+		if env.Data.Items[0].ID != "i1" || env.Data.Items[0].AssetID == nil || *env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
+			t.Fatalf("unexpected image: %#v", env.Data.Items[0])
+		}
 	}
-}
 
 func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
@@ -347,7 +347,7 @@ func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
 	svc := &settingServiceStub{
 		listImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error) {
 			return []service.SettingImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
+				{ID: "i1", AssetID: ptr("a1"), URL: &url1, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
 			}, nil
 		},
 		countImagesFn: func(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error) {
@@ -366,7 +366,7 @@ func TestListSettingImages_AllIncludesGeneratingJobs(t *testing.T) {
 				t.Fatalf("jobID=%q, want %q", jobID, "j1")
 			}
 			return []service.SettingImage{
-				{ID: "i2", AssetID: "a2", URL: &url2, Source: "generated", IsSelected: false, CreatedAt: ts},
+				{ID: "i2", AssetID: ptr("a2"), URL: &url2, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
 			}, nil
 		},
 	}
@@ -450,8 +450,8 @@ func TestPutSelectedImage_AllowsMultiple(t *testing.T) {
 						}
 					}
 					return []service.SettingImage{
-						{ID: "img1", AssetID: "a1", Source: "generated", IsSelected: true},
-						{ID: "img2", AssetID: "a2", Source: "generated", IsSelected: true},
+						{ID: "img1", AssetID: ptr("a1"), Source: "generated", IsSelected: true, Status: "succeeded"},
+						{ID: "img2", AssetID: ptr("a2"), Source: "generated", IsSelected: true, Status: "succeeded"},
 					}[:len(tt.want)], nil
 				},
 			}

@@ -102,9 +102,11 @@ type ShotDetailShot struct {
 
 type ShotVideo struct {
 	ID        string
-	AssetID   string
+	AssetID   *string
 	URL       *string
 	JobID     *string
+	Status    string
+	Error     *string
 	CreatedAt time.Time
 }
 
@@ -123,10 +125,12 @@ type AdoptedShotVideo struct {
 
 type ShotImage struct {
 	ID        string
-	AssetID   string
+	AssetID   *string
 	URL       *string
 	Source    string
 	JobID     *string
+	Status    string
+	Error     *string
 	CreatedAt time.Time
 }
 

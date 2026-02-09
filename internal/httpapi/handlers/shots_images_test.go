@@ -29,7 +29,7 @@ func TestListShotImages_DefaultReturnsArray(t *testing.T) {
 				t.Fatalf("offset=%v, want 0", offset)
 			}
 			return []service.ShotImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", JobID: nil, CreatedAt: ts},
+				{ID: "i1", AssetID: ptr("a1"), URL: &url1, Source: "generated", Status: "succeeded", JobID: nil, CreatedAt: ts},
 			}, nil
 		},
 		countImagesFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
@@ -66,7 +66,7 @@ func TestListShotImages_DefaultReturnsArray(t *testing.T) {
 	if len(env.Data.Items) != 1 {
 		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
 	}
-	if env.Data.Items[0].ID != "i1" || env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
+	if env.Data.Items[0].ID != "i1" || env.Data.Items[0].AssetID == nil || *env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
 		t.Fatalf("unexpected image: %#v", env.Data.Items[0])
 	}
 }
@@ -79,7 +79,7 @@ func TestListShotImages_AllIncludesGeneratingJobs(t *testing.T) {
 	svc := &shotServiceStub{
 		listImagesFn: func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotImage, error) {
 			return []service.ShotImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", JobID: nil, CreatedAt: ts},
+				{ID: "i1", AssetID: ptr("a1"), URL: &url1, Source: "generated", Status: "succeeded", JobID: nil, CreatedAt: ts},
 			}, nil
 		},
 		countImagesFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
@@ -98,7 +98,7 @@ func TestListShotImages_AllIncludesGeneratingJobs(t *testing.T) {
 				t.Fatalf("jobID=%q, want %q", jobID, "j1")
 			}
 			return []service.ShotImage{
-				{ID: "i2", AssetID: "a2", URL: &url2, Source: "generated", JobID: &jobID, CreatedAt: ts},
+				{ID: "i2", AssetID: ptr("a2"), URL: &url2, Source: "generated", Status: "succeeded", JobID: &jobID, CreatedAt: ts},
 			}, nil
 		},
 	}

@@ -63,9 +63,10 @@ func TestPostShotImage_ReturnsCreated(t *testing.T) {
 			}
 			return service.ShotImage{
 				ID:        "i1",
-				AssetID:   "a1",
+				AssetID:   ptr("a1"),
 				URL:       &imageURL,
 				Source:    "uploaded",
+				Status:    "succeeded",
 				JobID:     nil,
 				CreatedAt: ts,
 			}, nil
@@ -97,7 +98,7 @@ func TestPostShotImage_ReturnsCreated(t *testing.T) {
 	if env.Code != response.CodeSuccess {
 		t.Fatalf("code=%d, want %d (success)", env.Code, response.CodeSuccess)
 	}
-	if env.Data.ID != "i1" || env.Data.AssetID != "a1" || env.Data.URL == nil || *env.Data.URL != imageURL || env.Data.Source != "uploaded" {
+	if env.Data.ID != "i1" || env.Data.AssetID == nil || *env.Data.AssetID != "a1" || env.Data.URL == nil || *env.Data.URL != imageURL || env.Data.Source != "uploaded" {
 		t.Fatalf("unexpected data: %#v", env.Data)
 	}
 }

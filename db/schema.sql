@@ -38,6 +38,14 @@ BEGIN
     CREATE TYPE image_source AS ENUM ('generated', 'uploaded', 'reference');
   END IF;
 
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_image_status') THEN
+    CREATE TYPE shot_image_status AS ENUM ('succeeded', 'failed');
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_video_status') THEN
+    CREATE TYPE shot_video_status AS ENUM ('succeeded', 'failed');
+  END IF;
+
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_status') THEN
     CREATE TYPE shot_status AS ENUM ('not_started', 'in_progress', 'done');
   END IF;
@@ -515,10 +523,12 @@ CREATE INDEX IF NOT EXISTS setting_generation_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS setting_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   setting_id uuid NOT NULL REFERENCES settings(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   source image_source NOT NULL,
   job_id uuid REFERENCES setting_generation_jobs(id) ON DELETE SET NULL,
   is_selected boolean NOT NULL DEFAULT false,
+  status shot_image_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -528,6 +538,22 @@ CREATE INDEX IF NOT EXISTS setting_images_setting_created_idx
 CREATE INDEX IF NOT EXISTS setting_images_selected_idx
   ON setting_images (setting_id)
   WHERE is_selected = true;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'setting_images_status_asset_chk'
+  ) THEN
+    ALTER TABLE setting_images
+      ADD CONSTRAINT setting_images_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_image_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_image_status AND asset_id IS NULL AND error_message IS NOT NULL AND is_selected = false)
+      );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS episodes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -623,14 +649,32 @@ CREATE INDEX IF NOT EXISTS shot_image_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS shot_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   source image_source NOT NULL,
   job_id uuid REFERENCES shot_image_jobs(id) ON DELETE SET NULL,
+  status shot_image_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS shot_images_shot_created_idx
   ON shot_images (shot_id, created_at DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'shot_images_status_asset_chk'
+  ) THEN
+    ALTER TABLE shot_images
+      ADD CONSTRAINT shot_images_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_image_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_image_status AND asset_id IS NULL AND error_message IS NOT NULL)
+      );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS shot_video_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -659,13 +703,31 @@ CREATE INDEX IF NOT EXISTS shot_video_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS shot_videos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   job_id uuid REFERENCES shot_video_jobs(id) ON DELETE SET NULL,
+  status shot_video_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS shot_videos_shot_created_idx
   ON shot_videos (shot_id, created_at DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'shot_videos_status_asset_chk'
+  ) THEN
+    ALTER TABLE shot_videos
+      ADD CONSTRAINT shot_videos_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_video_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_video_status AND asset_id IS NULL AND error_message IS NOT NULL)
+      );
+  END IF;
+END $$;
 
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS adopted_video_id uuid;
@@ -851,6 +913,8 @@ COMMENT ON COLUMN setting_images.asset_id IS '图片素材（assets）。';
 COMMENT ON COLUMN setting_images.source IS '图片来源（生成/上传/参考）。';
 COMMENT ON COLUMN setting_images.job_id IS '对应生成任务（source=generated 时通常有值）。';
 COMMENT ON COLUMN setting_images.is_selected IS '是否被“采用”为该设定的最终图片。';
+COMMENT ON COLUMN setting_images.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN setting_images.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN setting_images.created_at IS '创建时间。';
 
 COMMENT ON TABLE episodes IS '剧集表（解析结果/手动维护；一个项目可包含多个剧集）。';
@@ -909,6 +973,8 @@ COMMENT ON COLUMN shot_images.shot_id IS '所属镜头。';
 COMMENT ON COLUMN shot_images.asset_id IS '图片素材（assets）。';
 COMMENT ON COLUMN shot_images.source IS '图片来源（生成/上传/参考）。';
 COMMENT ON COLUMN shot_images.job_id IS '对应图片生成任务（可选）。';
+COMMENT ON COLUMN shot_images.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN shot_images.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN shot_images.created_at IS '创建时间。';
 
 COMMENT ON TABLE shot_video_jobs IS '镜头视频生成任务（记录生成模式、首尾帧选择、参数与状态）。';
@@ -932,6 +998,8 @@ COMMENT ON COLUMN shot_videos.id IS '记录ID（UUID）。';
 COMMENT ON COLUMN shot_videos.shot_id IS '所属镜头。';
 COMMENT ON COLUMN shot_videos.asset_id IS '视频素材（assets）。';
 COMMENT ON COLUMN shot_videos.job_id IS '对应视频生成任务（可选）。';
+COMMENT ON COLUMN shot_videos.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN shot_videos.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN shot_videos.created_at IS '创建时间。';
 
 COMMENT ON TABLE project_export_jobs IS '项目素材包导出任务（将项目相关图片/视频按规范打包导出）。';

@@ -108,18 +108,20 @@ WHERE s.id = $1::uuid
 	s.UpdatedAt = updatedAt
 
 	const qImages = `
-SELECT
-  si.id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-ORDER BY si.created_at DESC
-`
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	ORDER BY si.created_at DESC
+	`
 
 	rows, err := r.pool.Query(ctx, qImages, settingID)
 	if err != nil {
@@ -134,10 +136,12 @@ ORDER BY si.created_at DESC
 	imgs := make([]service.SettingImage, 0)
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var t time.Time
-		if err := rows.Scan(&img.ID, &img.AssetID, &img.URL, &img.Source, &img.IsSelected, &t); err != nil {
+		if err := rows.Scan(&img.ID, &assetID, &img.URL, &img.Source, &img.IsSelected, &img.Status, &img.Error, &t); err != nil {
 			return service.Setting{}, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = t
 		imgs = append(imgs, img)
 	}
@@ -616,7 +620,7 @@ WHERE s.id = $1::uuid
 	  j.created_at
 	FROM setting_generation_jobs j
 	WHERE j.setting_id = $1::uuid
-	  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
+	  AND j.status IN ('queued'::job_status, 'running'::job_status)
 	ORDER BY j.created_at DESC, j.id ASC
 	`)
 
@@ -711,9 +715,11 @@ SELECT
   a.url,
   si.source::text,
   si.is_selected,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.job_id = $1::uuid
 ORDER BY si.created_at ASC, si.id ASC
 `
@@ -730,17 +736,21 @@ ORDER BY si.created_at ASC, si.id ASC
 	out := make([]service.SettingImage, 0)
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -878,18 +888,20 @@ ORDER BY s.type ASC, s.created_at DESC, s.name ASC
 
 	var sbImages strings.Builder
 	sbImages.WriteString(`
-SELECT
-  si.id::text,
-  si.setting_id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id::text = ANY($1::text[])
-`)
+	SELECT
+	  si.id::text,
+	  si.setting_id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id::text = ANY($1::text[])
+	`)
 	if selectedImagesOnly {
 		sbImages.WriteString("  AND si.is_selected = true\n")
 	}
@@ -906,18 +918,22 @@ ORDER BY si.setting_id ASC, si.created_at DESC
 	for imgRows.Next() {
 		var img service.SettingImage
 		var sid string
+		var assetID *string
 		var createdAt time.Time
 		if err := imgRows.Scan(
 			&img.ID,
 			&sid,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		imagesBySettingID[sid] = append(imagesBySettingID[sid], img)
 	}
@@ -991,6 +1007,7 @@ SELECT COUNT(1)
 FROM setting_images si
 WHERE si.setting_id = $1::uuid
   AND si.id::text = ANY($2::text[])
+  AND si.status = 'succeeded'::shot_image_status
 `
 	var foundCount int
 	if err := tx.QueryRow(ctx, qCountImages, settingID, settingImageIDs).Scan(&foundCount); err != nil {
@@ -1004,6 +1021,7 @@ WHERE si.setting_id = $1::uuid
 UPDATE setting_images
 SET is_selected = false
 WHERE setting_id = $1::uuid
+	  AND status = 'succeeded'::shot_image_status
 `
 	if _, err := tx.Exec(ctx, qClear, settingID); err != nil {
 		return nil, true, true, true, err
@@ -1014,25 +1032,29 @@ UPDATE setting_images
 SET is_selected = true
 WHERE setting_id = $1::uuid
   AND id::text = ANY($2::text[])
+	  AND status = 'succeeded'::shot_image_status
 `
 	if _, err := tx.Exec(ctx, qSelect, settingID, settingImageIDs); err != nil {
 		return nil, true, true, true, err
 	}
 
 	const qImages = `
-SELECT
-  si.id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-  AND si.id::text = ANY($2::text[])
-ORDER BY si.created_at DESC, si.id ASC
-`
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	  AND si.id::text = ANY($2::text[])
+	  AND si.status = 'succeeded'::shot_image_status
+	ORDER BY si.created_at DESC, si.id ASC
+	`
 	rows, err := tx.Query(ctx, qImages, settingID, settingImageIDs)
 	if err != nil {
 		return nil, true, true, true, err
@@ -1042,17 +1064,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.SettingImage, 0, len(settingImageIDs))
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -1107,17 +1133,19 @@ WHERE s.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT
-  si.id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-`)
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	`)
 
 	args := []any{settingID}
 	if selected != nil {
@@ -1147,17 +1175,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.SettingImage, 0)
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -1359,29 +1391,37 @@ WHERE id = $1::uuid
 
 	// Idempotent attach: if already linked, return that row.
 	const qExisting = `
-SELECT
-  si.id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-  AND si.asset_id = $2::uuid
-ORDER BY si.created_at DESC
-LIMIT 1
-`
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	  AND si.asset_id = $2::uuid
+	  AND si.status = 'succeeded'::shot_image_status
+	ORDER BY si.created_at DESC
+	LIMIT 1
+	`
 	var img service.SettingImage
+	var existingAssetID *string
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, qExisting, settingID, assetID).Scan(
 		&img.ID,
+		&existingAssetID,
 		&img.URL,
 		&img.Source,
 		&img.IsSelected,
+		&img.Status,
+		&img.Error,
 		&createdAt,
 	); err == nil {
-		img.AssetID = assetID
+		img.AssetID = existingAssetID
 		img.CreatedAt = createdAt
 		if err := tx.Commit(ctx); err != nil {
 			return service.SettingImage{}, true, true, true, err
@@ -1403,9 +1443,10 @@ RETURNING id::text, created_at
 		}
 		return service.SettingImage{}, true, true, true, err
 	}
-	img.AssetID = assetID
+	img.AssetID = &assetID
 	img.Source = source
 	img.IsSelected = selected
+	img.Status = "succeeded"
 	img.CreatedAt = createdAt
 
 	const qURL = `

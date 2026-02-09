@@ -1162,7 +1162,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: selected
@@ -1822,7 +1822,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -1934,7 +1934,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running/failed) so clients can recover job IDs after refresh and show recent failures.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -3362,18 +3362,27 @@ components:
 
     ShotVideo:
       type: object
-      required: [id, asset_id, created_at]
+      required: [id, asset_id, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
         job_id:
           type: string
           nullable: true
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time
@@ -3515,12 +3524,13 @@ components:
 
     ShotImage:
       type: object
-      required: [id, asset_id, source, created_at]
+      required: [id, asset_id, source, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
@@ -3531,6 +3541,14 @@ components:
         job_id:
           type: string
           nullable: true
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time
@@ -3961,12 +3979,13 @@ components:
           description: Optional cover image URL to store on the shot (shots.cover). Empty string clears.
     SettingImage:
       type: object
-      required: [id, asset_id, source, is_selected, created_at]
+      required: [id, asset_id, source, is_selected, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
@@ -3976,6 +3995,14 @@ components:
           example: generated
         is_selected:
           type: boolean
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time

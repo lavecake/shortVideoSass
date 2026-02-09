@@ -42,8 +42,8 @@ func TestGetSettingGenerationJob_ImagesURLArray(t *testing.T) {
 				t.Fatalf("ListImagesByGenerationJob args userID=%q projectID=%q jobID=%q", userID, projectID, jobID)
 			}
 			return []service.SettingImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", IsSelected: false, CreatedAt: ts},
-				{ID: "i2", AssetID: "a2", URL: &url2, Source: "generated", IsSelected: false, CreatedAt: ts},
+				{ID: "i1", AssetID: ptrString("a1"), URL: &url1, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
+				{ID: "i2", AssetID: ptrString("a2"), URL: &url2, Source: "generated", IsSelected: false, Status: "succeeded", CreatedAt: ts},
 			}, nil
 		},
 	}
@@ -139,4 +139,3 @@ func TestGetSettingGenerationJob_EmptyImagesURLNotNull(t *testing.T) {
 		t.Fatalf("len(images_url)=%d, want 0", len(env.Data[0].ImagesURL))
 	}
 }
-

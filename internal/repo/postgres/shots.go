@@ -224,12 +224,14 @@ WHERE e.id = $1::uuid
 	  SELECT si.shot_id, COUNT(1)::bigint AS image_count
 	  FROM shot_images si
 	  JOIN paged_shots ps ON ps.id = si.shot_id
+	  WHERE si.status = 'succeeded'::shot_image_status
 	  GROUP BY si.shot_id
 	),
 	video_counts AS (
 	  SELECT sv.shot_id, COUNT(1)::bigint AS video_count
 	  FROM shot_videos sv
 	  JOIN paged_shots ps ON ps.id = sv.shot_id
+	  WHERE sv.status = 'succeeded'::shot_video_status
 	  GROUP BY sv.shot_id
 	)
 	SELECT
@@ -747,9 +749,11 @@ WHERE p.id = $2
 	if adoptedVideoRowID != nil && adoptedVideoAssetID != nil && adoptedVideoCreatedAt != nil {
 		shot.AdoptedVideo = &service.ShotVideo{
 			ID:        *adoptedVideoRowID,
-			AssetID:   *adoptedVideoAssetID,
+			AssetID:   adoptedVideoAssetID,
 			URL:       adoptedVideoURL,
 			JobID:     adoptedVideoJobID,
+			Status:    "succeeded",
+			Error:     nil,
 			CreatedAt: *adoptedVideoCreatedAt,
 		}
 	}
@@ -1919,9 +1923,11 @@ SELECT
   sv.asset_id::text,
   a.url,
   sv.job_id::text,
+  sv.status::text,
+  sv.error_message,
   sv.created_at
 FROM shot_videos sv
-JOIN assets a ON a.id = sv.asset_id
+LEFT JOIN assets a ON a.id = sv.asset_id
 WHERE sv.shot_id = $1::uuid
 ORDER BY sv.created_at DESC, sv.id ASC
 `)
@@ -1945,16 +1951,20 @@ ORDER BY sv.created_at DESC, sv.id ASC
 	out := make([]service.ShotVideo, 0)
 	for rows.Next() {
 		var v service.ShotVideo
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&v.ID,
-			&v.AssetID,
+			&assetID,
 			&v.URL,
 			&v.JobID,
+			&v.Status,
+			&v.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		v.AssetID = assetID
 		v.CreatedAt = createdAt
 		out = append(out, v)
 	}
@@ -2051,11 +2061,13 @@ SELECT
   sv.asset_id::text,
   a.url,
   sv.job_id::text,
+  sv.status::text,
+  sv.error_message,
   sv.created_at
 FROM shots s
 JOIN episodes e ON e.id = s.episode_id
 JOIN shot_videos sv ON sv.id = s.adopted_video_id
-JOIN assets a ON a.id = sv.asset_id
+LEFT JOIN assets a ON a.id = sv.asset_id
 WHERE e.project_id = $1::uuid
 ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 `)
@@ -2080,6 +2092,7 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 	for rows.Next() {
 		var item service.AdoptedShotVideo
 		var v service.ShotVideo
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&item.EpisodeID,
@@ -2089,13 +2102,16 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 			&item.ShotNo,
 			&item.ShotDescription,
 			&v.ID,
-			&v.AssetID,
+			&assetID,
 			&v.URL,
 			&v.JobID,
+			&v.Status,
+			&v.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, err
 		}
+		v.AssetID = assetID
 		v.CreatedAt = createdAt
 		item.Video = v
 		out = append(out, item)
@@ -2432,9 +2448,11 @@ SELECT
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
 ORDER BY si.created_at DESC, si.id ASC
 `)
@@ -2458,17 +2476,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.ShotImage, 0)
 	for rows.Next() {
 		var img service.ShotImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.JobID,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -2623,27 +2645,35 @@ WHERE s.id = $1::uuid
 	const qExisting = `
 SELECT
   si.id::text,
+  si.asset_id::text,
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
   AND si.asset_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 ORDER BY si.created_at DESC
 LIMIT 1
 `
 	var img service.ShotImage
+	var existingAssetID *string
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, qExisting, shotID, assetID).Scan(
 		&img.ID,
+		&existingAssetID,
 		&img.URL,
 		&img.Source,
 		&img.JobID,
+		&img.Status,
+		&img.Error,
 		&createdAt,
 	); err == nil {
-		img.AssetID = assetID
+		img.AssetID = existingAssetID
 		img.CreatedAt = createdAt
 		if err := tx.Commit(ctx); err != nil {
 			return service.ShotImage{}, true, true, err
@@ -2661,8 +2691,9 @@ RETURNING id::text, created_at
 	if err := tx.QueryRow(ctx, qInsert, shotID, assetID).Scan(&img.ID, &createdAt); err != nil {
 		return service.ShotImage{}, true, true, err
 	}
-	img.AssetID = assetID
+	img.AssetID = &assetID
 	img.Source = "uploaded"
+	img.Status = "succeeded"
 	img.CreatedAt = createdAt
 
 	const qURL = `
@@ -2731,7 +2762,7 @@ SELECT
   j.created_at
 FROM shot_image_jobs j
 WHERE j.shot_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
+  AND j.status IN ('queued'::job_status, 'running'::job_status)
 ORDER BY j.created_at DESC, j.id ASC
 `)
 
@@ -2825,7 +2856,7 @@ SELECT
   j.created_at
 FROM shot_video_jobs j
 WHERE j.shot_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status, 'failed'::job_status)
+  AND j.status IN ('queued'::job_status, 'running'::job_status)
 ORDER BY j.created_at DESC, j.id ASC
 `)
 
@@ -2921,9 +2952,11 @@ SELECT
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
   AND si.job_id = $2::uuid
 ORDER BY si.created_at ASC, si.id ASC
@@ -2941,17 +2974,21 @@ ORDER BY si.created_at ASC, si.id ASC
 	out := make([]service.ShotImage, 0)
 	for rows.Next() {
 		var img service.ShotImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.JobID,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -3420,24 +3457,30 @@ WHERE s.id = $1::uuid
 	  sv.asset_id::text,
 	  a.url,
 	  sv.job_id::text,
+	  sv.status::text,
+	  sv.error_message,
 	  sv.created_at,
 	  a.duration_ms,
 	  j.duration_seconds
 	FROM shot_videos sv
-	JOIN assets a ON a.id = sv.asset_id
+	LEFT JOIN assets a ON a.id = sv.asset_id
 	LEFT JOIN shot_video_jobs j ON j.id = sv.job_id
 	WHERE sv.id = $1::uuid
 	  AND sv.shot_id = $2::uuid
+	  AND sv.status = 'succeeded'::shot_video_status
 	`
 	var video service.ShotVideo
+	var assetID *string
 	var createdAt time.Time
 	var assetDurationMS *int32
 	var jobDurationSeconds *int32
 	if err := tx.QueryRow(ctx, qVideo, shotVideoID, shotID).Scan(
 		&video.ID,
-		&video.AssetID,
+		&assetID,
 		&video.URL,
 		&video.JobID,
+		&video.Status,
+		&video.Error,
 		&createdAt,
 		&assetDurationMS,
 		&jobDurationSeconds,
@@ -3447,7 +3490,9 @@ WHERE s.id = $1::uuid
 		}
 		return service.ShotVideo{}, true, true, false, err
 	}
+	video.AssetID = assetID
 	video.CreatedAt = createdAt
+	// status is already filtered to succeeded in the query.
 
 	const qUpdate = `
 	UPDATE shots
@@ -3668,6 +3713,7 @@ SELECT 1
 FROM shot_images si
 WHERE si.id = $1::uuid
   AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 `
 		if err := tx.QueryRow(ctx, qFirstOK, *firstFrameImageID, shotID).Scan(&ok); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -3684,6 +3730,7 @@ SELECT 1
 FROM shot_images si
 WHERE si.id = $1::uuid
   AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 `
 		if err := tx.QueryRow(ctx, qLastOK, *lastFrameImageID, shotID).Scan(&ok); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

@@ -288,9 +288,10 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 					},
 					Video: service.ShotVideo{
 						ID:        "v1",
-						AssetID:   "a1",
+						AssetID:   ptrString("a1"),
 						URL:       &url,
 						JobID:     &jobID,
+						Status:    "succeeded",
 						CreatedAt: ts,
 					},
 				},
@@ -369,7 +370,7 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	if got.ShotDescription == nil || *got.ShotDescription != "desc" {
 		t.Fatalf("shot_description=%v, want %q", got.ShotDescription, "desc")
 	}
-	if got.Video.ID != "v1" || got.Video.AssetID != "a1" || got.Video.JobID == nil || *got.Video.JobID != "j1" {
+	if got.Video.ID != "v1" || got.Video.AssetID == nil || *got.Video.AssetID != "a1" || got.Video.JobID == nil || *got.Video.JobID != "j1" {
 		t.Fatalf("unexpected video: %#v", got.Video)
 	}
 	if got.Video.URL == nil || *got.Video.URL != url {
