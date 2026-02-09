@@ -19,6 +19,138 @@ type SettingRepo struct {
 	pool *pgxpool.Pool
 }
 
+func (r *SettingRepo) GetByID(ctx context.Context, requesterUserID string, projectID string, settingID string) (service.Setting, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Setting{}, false, false, err
+	}
+
+	const qGet = `
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.generation_prompt_polished,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url
+FROM settings s
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+
+	var s service.Setting
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, qGet, settingID, projectID).Scan(
+		&s.ID,
+		&s.Type,
+		&s.Name,
+		&s.Description,
+		&s.Origin,
+		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
+		&s.PreferredModelID,
+		&createdAt,
+		&updatedAt,
+		&s.SelectedImageID,
+		&s.SelectedImageAssetID,
+		&s.SelectedImageURL,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, true, false, errors.New("invalid setting_id")
+		}
+		return service.Setting{}, true, false, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+
+	const qImages = `
+SELECT
+  si.id::text,
+  si.asset_id::text,
+  a.url,
+  si.source::text,
+  si.is_selected,
+  si.created_at
+FROM setting_images si
+JOIN assets a ON a.id = si.asset_id
+WHERE si.setting_id = $1::uuid
+ORDER BY si.created_at DESC
+`
+
+	rows, err := r.pool.Query(ctx, qImages, settingID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, true, true, errors.New("invalid setting_id")
+		}
+		return service.Setting{}, true, true, err
+	}
+	defer rows.Close()
+
+	imgs := make([]service.SettingImage, 0)
+	for rows.Next() {
+		var img service.SettingImage
+		var t time.Time
+		if err := rows.Scan(&img.ID, &img.AssetID, &img.URL, &img.Source, &img.IsSelected, &t); err != nil {
+			return service.Setting{}, true, true, err
+		}
+		img.CreatedAt = t
+		imgs = append(imgs, img)
+	}
+	if err := rows.Err(); err != nil {
+		return service.Setting{}, true, true, err
+	}
+	if len(imgs) > 0 {
+		s.Images = imgs
+	}
+
+	return s, true, true, nil
+}
+
 func (r *SettingRepo) Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -83,6 +215,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -111,6 +244,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -298,6 +432,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -312,6 +447,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -647,6 +783,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -711,6 +848,7 @@ ORDER BY s.type ASC, s.created_at DESC, s.name ASC
 			&s.Description,
 			&s.Origin,
 			&s.GenerationPrompt,
+			&s.GenerationPromptPolished,
 			&s.PreferredModelID,
 			&createdAt,
 			&updatedAt,
@@ -1285,7 +1423,7 @@ WHERE id = $1::uuid
 	return img, true, true, true, nil
 }
 
-func (r *SettingRepo) Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, bool, bool, bool, error) {
+func (r *SettingRepo) Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string, generationPromptPolished *string) (service.Setting, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -1331,6 +1469,7 @@ WITH updated AS (
     name = CASE WHEN $3::text IS NULL THEN s.name ELSE $3::text END,
     description = CASE WHEN $4::text IS NULL THEN s.description ELSE NULLIF($4::text, '') END,
     generation_prompt = CASE WHEN $5::text IS NULL THEN s.generation_prompt ELSE NULLIF($5::text, '') END,
+    generation_prompt_polished = CASE WHEN $6::text IS NULL THEN s.generation_prompt_polished ELSE NULLIF($6::text, '') END,
     updated_at = now()
   WHERE s.id = $1::uuid
     AND s.project_id = $2::uuid
@@ -1342,6 +1481,7 @@ WITH updated AS (
     s.description,
     s.origin,
     s.generation_prompt,
+    s.generation_prompt_polished,
     s.preferred_model_id,
     s.created_at,
     s.updated_at
@@ -1353,6 +1493,7 @@ SELECT
   updated.description,
   updated.origin::text,
   updated.generation_prompt,
+  updated.generation_prompt_polished,
   updated.preferred_model_id::text,
   updated.created_at,
   updated.updated_at,
@@ -1373,13 +1514,14 @@ LEFT JOIN assets a ON a.id = sel.asset_id
 	var s service.Setting
 	var createdAt time.Time
 	var updatedAt time.Time
-	if err := r.pool.QueryRow(ctx, q, settingID, projectID, name, description, generationPrompt).Scan(
+	if err := r.pool.QueryRow(ctx, q, settingID, projectID, name, description, generationPrompt, generationPromptPolished).Scan(
 		&s.ID,
 		&s.Type,
 		&s.Name,
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -1480,6 +1622,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -1493,6 +1636,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,

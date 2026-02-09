@@ -41,6 +41,7 @@ func scanSettingWithSelectedImageAndModel(row settingWithModelRow) (service.Sett
 		&out.Description,
 		&out.Origin,
 		&out.GenerationPrompt,
+		&out.GenerationPromptPolished,
 		&out.PreferredModelID,
 		&out.CreatedAt,
 		&out.UpdatedAt,
@@ -102,6 +103,7 @@ func scanShotSettingWithSelectedImageAndModel(row settingWithModelRow) (shotID s
 		&out.Description,
 		&out.Origin,
 		&out.GenerationPrompt,
+		&out.GenerationPromptPolished,
 		&out.PreferredModelID,
 		&out.CreatedAt,
 		&out.UpdatedAt,
@@ -195,7 +197,9 @@ WHERE e.id = $1::uuid
 	    s.status::text AS status,
 	    s.duration,
 	    s.prompt_video,
+	    s.prompt_video_polished,
 	    s.prompt_first_frame,
+	    s.prompt_first_frame_polished,
 	    s.prompt_last_frame,
 	    s.created_at,
 	    s.updated_at
@@ -237,7 +241,9 @@ WHERE e.id = $1::uuid
 	  ps.status,
 	  ps.duration,
 	  ps.prompt_video,
+	  ps.prompt_video_polished,
 	  ps.prompt_first_frame,
+	  ps.prompt_first_frame_polished,
 	  ps.prompt_last_frame,
 	  COALESCE(ic.image_count, 0)::bigint AS image_count,
 	  COALESCE(vc.video_count, 0)::bigint AS video_count,
@@ -269,7 +275,9 @@ WHERE e.id = $1::uuid
 			&s.Status,
 			&s.Duration,
 			&s.PromptVideo,
+			&s.PromptVideoPolished,
 			&s.PromptFirstFrame,
+			&s.PromptFirstFramePolished,
 			&s.PromptLastFrame,
 			&s.ImageCount,
 			&s.VideoCount,
@@ -415,7 +423,7 @@ WHERE s.episode_id = $1::uuid
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
 VALUES ($1::uuid, $2::int, $3::int, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_video_polished, prompt_first_frame, prompt_first_frame_polished, prompt_last_frame, created_at, updated_at
 `
 	var out service.Shot
 	var createdAt, updatedAt time.Time
@@ -428,7 +436,9 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -680,7 +690,9 @@ WHERE p.id = $2
 	  s.status::text,
 	  s.duration,
 	  s.prompt_video,
+	  s.prompt_video_polished,
 	  s.prompt_first_frame,
+	  s.prompt_first_frame_polished,
 	  s.prompt_last_frame,
 	  s.adopted_video_id::text,
 	  av.id::text,
@@ -713,7 +725,9 @@ WHERE p.id = $2
 		&shot.Status,
 		&shot.Duration,
 		&shot.PromptVideo,
+		&shot.PromptVideoPolished,
 		&shot.PromptFirstFrame,
+		&shot.PromptFirstFramePolished,
 		&shot.PromptLastFrame,
 		&shot.AdoptedVideoID,
 		&adoptedVideoRowID,
@@ -755,6 +769,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -811,6 +826,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -867,6 +883,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -964,7 +981,9 @@ RETURNING
   s.status::text,
   s.duration,
   s.prompt_video,
+  s.prompt_video_polished,
   s.prompt_first_frame,
+  s.prompt_first_frame_polished,
   s.prompt_last_frame,
   s.created_at,
   s.updated_at
@@ -981,7 +1000,9 @@ RETURNING
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -1046,7 +1067,9 @@ RETURNING
   s.status::text,
   s.duration,
   s.prompt_video,
+  s.prompt_video_polished,
   s.prompt_first_frame,
+  s.prompt_first_frame_polished,
   s.prompt_last_frame,
   s.created_at,
   s.updated_at
@@ -1063,7 +1086,97 @@ RETURNING
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
+		&out.PromptLastFrame,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, false, errors.New("invalid shot_id")
+		}
+		return service.Shot{}, true, false, err
+	}
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) UpdatePolishedPrompts(ctx context.Context, requesterUserID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (service.Shot, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Shot{}, false, false, err
+	}
+
+	const q = `
+UPDATE shots s
+SET
+  prompt_video_polished = CASE WHEN $3::text IS NULL THEN s.prompt_video_polished ELSE NULLIF($3::text, '') END,
+  prompt_first_frame_polished = CASE WHEN $4::text IS NULL THEN s.prompt_first_frame_polished ELSE NULLIF($4::text, '') END,
+  updated_at = now()
+FROM episodes e
+WHERE s.id = $1::uuid
+  AND s.episode_id = e.id
+  AND e.project_id = $2::uuid
+RETURNING
+  s.id::text,
+  s.sort_index,
+  s.shot_no,
+  s.description,
+  s.cover,
+  s.status::text,
+  s.duration,
+  s.prompt_video,
+  s.prompt_video_polished,
+  s.prompt_first_frame,
+  s.prompt_first_frame_polished,
+  s.prompt_last_frame,
+  s.created_at,
+  s.updated_at
+`
+	var out service.Shot
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, q, shotID, projectID, promptVideoPolished, promptFirstFramePolished).Scan(
+		&out.ID,
+		&out.SortIndex,
+		&out.ShotNo,
+		&out.Description,
+		&out.Cover,
+		&out.Status,
+		&out.Duration,
+		&out.PromptVideo,
+		&out.PromptVideoPolished,
+		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -1129,6 +1242,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -1239,6 +1353,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -1348,6 +1463,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2075,6 +2191,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2145,6 +2262,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2215,6 +2333,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -3673,7 +3792,7 @@ WHERE s.id = $1::uuid
 		return service.ShotImageJob{}, true, false, false, err
 	}
 
-const q = `
+	const q = `
 SELECT
   j.id::text,
   j.status::text,
@@ -3759,7 +3878,7 @@ WHERE s.id = $1::uuid
 		return service.ShotVideoJob{}, true, false, false, err
 	}
 
-const q = `
+	const q = `
 SELECT
   j.id::text,
   j.status::text,
@@ -3805,7 +3924,7 @@ func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
 VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_video_polished, prompt_first_frame, prompt_first_frame_polished, prompt_last_frame, created_at, updated_at
 `
 	var s service.Shot
 	var createdAt, updatedAt time.Time
@@ -3818,7 +3937,9 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 		&s.Status,
 		&s.Duration,
 		&s.PromptVideo,
+		&s.PromptVideoPolished,
 		&s.PromptFirstFrame,
+		&s.PromptFirstFramePolished,
 		&s.PromptLastFrame,
 		&createdAt,
 		&updatedAt,

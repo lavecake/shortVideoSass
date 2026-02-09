@@ -15,6 +15,7 @@ import (
 
 type SettingService interface {
 	List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]service.Setting, error)
+	Get(ctx context.Context, userID string, projectID string, settingID string) (service.Setting, error)
 	Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, error)
 	CreateGenerationJob(ctx context.Context, userID string, projectID string, settingID string, modelID string, prompt string, outputCount *int32, params json.RawMessage) (service.SettingGenerationJob, error)
 	GetGenerationJob(ctx context.Context, userID string, projectID string, jobID string) (service.SettingGenerationJob, error)
@@ -23,7 +24,7 @@ type SettingService interface {
 	ListImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]service.SettingImage, error)
 	CountImages(ctx context.Context, userID string, projectID string, settingID string, selected *bool) (int64, error)
 	AttachUnselectedImage(ctx context.Context, userID string, projectID string, settingID string, assetIDOrURL string, source *string) (service.SettingImage, error)
-	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, error)
+	Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string, generationPromptPolished *string) (service.Setting, error)
 	SelectImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) (service.SettingImage, error)
 	SelectImages(ctx context.Context, userID string, projectID string, settingID string, settingImageIDs []string) ([]service.SettingImage, error)
 	DeleteImage(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error
@@ -39,18 +40,19 @@ func NewSettingHandler(svc SettingService) *SettingHandler {
 }
 
 type SettingDTO struct {
-	ID                   string            `json:"id"`
-	Type                 string            `json:"type"`
-	Name                 string            `json:"name"`
-	Description          *string           `json:"description,omitempty"`
-	Origin               string            `json:"origin"`
-	GenerationPrompt     *string           `json:"generation_prompt,omitempty"`
-	SelectedImageID      *string           `json:"selected_image_id,omitempty"`
-	SelectedImageAssetID *string           `json:"selected_image_asset_id,omitempty"`
-	SelectedImageURL     *string           `json:"selected_image_url,omitempty"`
-	Images               []SettingImageDTO `json:"images,omitempty"`
-	CreatedAt            string            `json:"created_at"`
-	UpdatedAt            string            `json:"updated_at"`
+	ID                       string            `json:"id"`
+	Type                     string            `json:"type"`
+	Name                     string            `json:"name"`
+	Description              *string           `json:"description,omitempty"`
+	Origin                   string            `json:"origin"`
+	GenerationPrompt         *string           `json:"generation_prompt,omitempty"`
+	GenerationPromptPolished *string           `json:"generation_prompt_polished,omitempty"`
+	SelectedImageID          *string           `json:"selected_image_id,omitempty"`
+	SelectedImageAssetID     *string           `json:"selected_image_asset_id,omitempty"`
+	SelectedImageURL         *string           `json:"selected_image_url,omitempty"`
+	Images                   []SettingImageDTO `json:"images,omitempty"`
+	CreatedAt                string            `json:"created_at"`
+	UpdatedAt                string            `json:"updated_at"`
 }
 
 type SettingImageDTO struct {
@@ -63,16 +65,16 @@ type SettingImageDTO struct {
 }
 
 type SettingGenerationJobDTO struct {
-	ID          string   `json:"id"`
-	SettingID   string   `json:"setting_id"`
-	Status      string   `json:"status"`
-	ModelID     *string  `json:"model_id,omitempty"`
-	Prompt      string   `json:"prompt"`
-	OutputCount int32    `json:"output_count"`
+	ID           string   `json:"id"`
+	SettingID    string   `json:"setting_id"`
+	Status       string   `json:"status"`
+	ModelID      *string  `json:"model_id,omitempty"`
+	Prompt       string   `json:"prompt"`
+	OutputCount  int32    `json:"output_count"`
 	ErrorMessage *string  `json:"error_message,omitempty"`
-	CreatedAt   string   `json:"created_at"`
-	SelfURL     string   `json:"self_url"`
-	ImagesURL   []string `json:"images_url"`
+	CreatedAt    string   `json:"created_at"`
+	SelfURL      string   `json:"self_url"`
+	ImagesURL    []string `json:"images_url"`
 }
 
 func (h *SettingHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -164,17 +166,18 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 	out := make([]SettingDTO, 0, len(items))
 	for _, s := range items {
 		dto := SettingDTO{
-			ID:                   s.ID,
-			Type:                 s.Type,
-			Name:                 s.Name,
-			Description:          s.Description,
-			Origin:               s.Origin,
-			GenerationPrompt:     s.GenerationPrompt,
-			SelectedImageID:      s.SelectedImageID,
-			SelectedImageAssetID: s.SelectedImageAssetID,
-			SelectedImageURL:     s.SelectedImageURL,
-			CreatedAt:            s.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:            s.UpdatedAt.Format(time.RFC3339),
+			ID:                       s.ID,
+			Type:                     s.Type,
+			Name:                     s.Name,
+			Description:              s.Description,
+			Origin:                   s.Origin,
+			GenerationPrompt:         s.GenerationPrompt,
+			GenerationPromptPolished: s.GenerationPromptPolished,
+			SelectedImageID:          s.SelectedImageID,
+			SelectedImageAssetID:     s.SelectedImageAssetID,
+			SelectedImageURL:         s.SelectedImageURL,
+			CreatedAt:                s.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:                s.UpdatedAt.Format(time.RFC3339),
 		}
 		if includeImages && len(s.Images) > 0 {
 			dto.Images = make([]SettingImageDTO, 0, len(s.Images))
@@ -191,6 +194,69 @@ func (h *SettingHandler) listWithType(w http.ResponseWriter, r *http.Request, se
 		}
 		out = append(out, dto)
 	}
+	response.OK(w, out)
+}
+
+func (h *SettingHandler) Get(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		response.Err(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	projectID := r.PathValue("projectId")
+	if projectID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing projectId")
+		return
+	}
+	settingID := r.PathValue("settingId")
+	if settingID == "" {
+		response.Err(w, http.StatusBadRequest, "bad_request", "missing settingId")
+		return
+	}
+
+	item, err := h.svc.Get(r.Context(), userID, projectID, settingID)
+	if err != nil {
+		switch err.Error() {
+		case "project not found", "setting not found":
+			response.Err(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case "project_id is required", "setting_id is required", "invalid project_id", "invalid setting_id":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
+		}
+	}
+
+	out := SettingDTO{
+		ID:                       item.ID,
+		Type:                     item.Type,
+		Name:                     item.Name,
+		Description:              item.Description,
+		Origin:                   item.Origin,
+		GenerationPrompt:         item.GenerationPrompt,
+		GenerationPromptPolished: item.GenerationPromptPolished,
+		SelectedImageID:          item.SelectedImageID,
+		SelectedImageAssetID:     item.SelectedImageAssetID,
+		SelectedImageURL:         item.SelectedImageURL,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
+	}
+	if len(item.Images) > 0 {
+		out.Images = make([]SettingImageDTO, 0, len(item.Images))
+		for _, img := range item.Images {
+			out.Images = append(out.Images, SettingImageDTO{
+				ID:         img.ID,
+				AssetID:    img.AssetID,
+				URL:        img.URL,
+				Source:     img.Source,
+				IsSelected: img.IsSelected,
+				CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+			})
+		}
+	}
+
 	response.OK(w, out)
 }
 
@@ -214,10 +280,11 @@ type CreateSettingGenerationJobRequest struct {
 }
 
 type UpdateSettingRequest struct {
-	Name             *string `json:"name,omitempty"`
-	Description      *string `json:"description,omitempty"`
-	GenerationPrompt *string `json:"generation_prompt,omitempty"`
-	Prompt           *string `json:"prompt,omitempty"`
+	Name                     *string `json:"name,omitempty"`
+	Description              *string `json:"description,omitempty"`
+	GenerationPrompt         *string `json:"generation_prompt,omitempty"`
+	GenerationPromptPolished *string `json:"generation_prompt_polished,omitempty"`
+	Prompt                   *string `json:"prompt,omitempty"`
 }
 
 func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -272,14 +339,15 @@ func (h *SettingHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	outSetting := SettingDTO{
-		ID:               item.ID,
-		Type:             item.Type,
-		Name:             item.Name,
-		Description:      item.Description,
-		Origin:           item.Origin,
-		GenerationPrompt: item.GenerationPrompt,
-		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
+		ID:                       item.ID,
+		Type:                     item.Type,
+		Name:                     item.Name,
+		Description:              item.Description,
+		Origin:                   item.Origin,
+		GenerationPrompt:         item.GenerationPrompt,
+		GenerationPromptPolished: item.GenerationPromptPolished,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, outSetting)
 }
@@ -338,16 +406,16 @@ func (h *SettingHandler) CreateGenerationJob(w http.ResponseWriter, r *http.Requ
 	}
 
 	out := SettingGenerationJobDTO{
-		ID:          job.ID,
-		SettingID:   job.SettingID,
-		Status:      job.Status,
-		ModelID:     job.ModelID,
-		Prompt:      job.Prompt,
-		OutputCount: job.OutputCount,
+		ID:           job.ID,
+		SettingID:    job.SettingID,
+		Status:       job.Status,
+		ModelID:      job.ModelID,
+		Prompt:       job.Prompt,
+		OutputCount:  job.OutputCount,
 		ErrorMessage: job.ErrorMessage,
-		CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-		SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
-		ImagesURL:   []string{},
+		CreatedAt:    job.CreatedAt.Format(time.RFC3339),
+		SelfURL:      fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+		ImagesURL:    []string{},
 	}
 	response.Created(w, out)
 }
@@ -380,7 +448,7 @@ func (h *SettingHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		generationPrompt = req.Prompt
 	}
 
-	item, err := h.svc.Update(r.Context(), userID, projectID, settingID, req.Name, req.Description, generationPrompt)
+	item, err := h.svc.Update(r.Context(), userID, projectID, settingID, req.Name, req.Description, generationPrompt, req.GenerationPromptPolished)
 	if err != nil {
 		switch err.Error() {
 		case "project not found", "setting not found":
@@ -396,17 +464,18 @@ func (h *SettingHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := SettingDTO{
-		ID:                   item.ID,
-		Type:                 item.Type,
-		Name:                 item.Name,
-		Description:          item.Description,
-		Origin:               item.Origin,
-		GenerationPrompt:     item.GenerationPrompt,
-		SelectedImageID:      item.SelectedImageID,
-		SelectedImageAssetID: item.SelectedImageAssetID,
-		SelectedImageURL:     item.SelectedImageURL,
-		CreatedAt:            item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:            item.UpdatedAt.Format(time.RFC3339),
+		ID:                       item.ID,
+		Type:                     item.Type,
+		Name:                     item.Name,
+		Description:              item.Description,
+		Origin:                   item.Origin,
+		GenerationPrompt:         item.GenerationPrompt,
+		GenerationPromptPolished: item.GenerationPromptPolished,
+		SelectedImageID:          item.SelectedImageID,
+		SelectedImageAssetID:     item.SelectedImageAssetID,
+		SelectedImageURL:         item.SelectedImageURL,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.OK(w, out)
 }
@@ -483,16 +552,16 @@ func (h *SettingHandler) GetGenerationJob(w http.ResponseWriter, r *http.Request
 		}
 
 		out = append(out, SettingGenerationJobDTO{
-			ID:          job.ID,
-			SettingID:   job.SettingID,
-			Status:      job.Status,
-			ModelID:     job.ModelID,
-			Prompt:      job.Prompt,
-			OutputCount: job.OutputCount,
+			ID:           job.ID,
+			SettingID:    job.SettingID,
+			Status:       job.Status,
+			ModelID:      job.ModelID,
+			Prompt:       job.Prompt,
+			OutputCount:  job.OutputCount,
 			ErrorMessage: job.ErrorMessage,
-			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
-			ImagesURL:   imageURLs,
+			CreatedAt:    job.CreatedAt.Format(time.RFC3339),
+			SelfURL:      fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+			ImagesURL:    imageURLs,
 		})
 	}
 
@@ -668,16 +737,16 @@ func (h *SettingHandler) ListImages(w http.ResponseWriter, r *http.Request) {
 		}
 
 		outJobs = append(outJobs, SettingGenerationJobDTO{
-			ID:          job.ID,
-			SettingID:   job.SettingID,
-			Status:      job.Status,
-			ModelID:     job.ModelID,
-			Prompt:      job.Prompt,
-			OutputCount: job.OutputCount,
+			ID:           job.ID,
+			SettingID:    job.SettingID,
+			Status:       job.Status,
+			ModelID:      job.ModelID,
+			Prompt:       job.Prompt,
+			OutputCount:  job.OutputCount,
 			ErrorMessage: job.ErrorMessage,
-			CreatedAt:   job.CreatedAt.Format(time.RFC3339),
-			SelfURL:     fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
-			ImagesURL:   imageURLs,
+			CreatedAt:    job.CreatedAt.Format(time.RFC3339),
+			SelfURL:      fmt.Sprintf("/api/v1/projects/%s/setting-generation-jobs/%s", projectID, job.ID),
+			ImagesURL:    imageURLs,
 		})
 	}
 

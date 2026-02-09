@@ -476,6 +476,7 @@ CREATE TABLE IF NOT EXISTS settings (
   description text,
   origin setting_origin NOT NULL DEFAULT 'manual',
   generation_prompt text,
+  generation_prompt_polished text,
   preferred_model_id uuid REFERENCES models(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -550,7 +551,9 @@ CREATE TABLE IF NOT EXISTS shots (
   status shot_status NOT NULL DEFAULT 'not_started',
   duration numeric(4,2), -- Video duration in seconds, e.g. 5.50
   prompt_video text, -- AI prompt for video generation
+  prompt_video_polished text, -- Polished AI prompt for video generation
   prompt_first_frame text, -- AI prompt for first frame generation
+  prompt_first_frame_polished text, -- Polished AI prompt for first frame generation
   prompt_last_frame text, -- AI prompt for last frame generation
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -700,6 +703,7 @@ CREATE INDEX IF NOT EXISTS project_export_jobs_project_created_idx
   ON project_export_jobs (project_id, created_at DESC);
 
 ALTER TABLE settings
+  ADD COLUMN IF NOT EXISTS generation_prompt_polished text,
   ADD COLUMN IF NOT EXISTS search_tsv tsvector
   GENERATED ALWAYS AS (
     to_tsvector('simple', coalesce(name, '') || ' ' || coalesce(description, ''))
@@ -819,6 +823,7 @@ COMMENT ON COLUMN settings.name IS '设定名称。';
 COMMENT ON COLUMN settings.description IS '设定描述/备注（可选）。';
 COMMENT ON COLUMN settings.origin IS '设定来源（解析生成/手动）。';
 COMMENT ON COLUMN settings.generation_prompt IS '用于生成图片的提示词（可选）。';
+COMMENT ON COLUMN settings.generation_prompt_polished IS '提示词润色后的结果（可选）。';
 COMMENT ON COLUMN settings.preferred_model_id IS '偏好模型（可选，供默认选择）。';
 COMMENT ON COLUMN settings.created_at IS '创建时间。';
 COMMENT ON COLUMN settings.updated_at IS '更新时间（应用侧维护）。';
@@ -1025,12 +1030,16 @@ COMMENT ON COLUMN payment_refunds.succeeded_at IS '退款成功时间（本系�
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS duration numeric(4,2), -- duration in seconds, e.g. 5.50
   ADD COLUMN IF NOT EXISTS prompt_video text,
+  ADD COLUMN IF NOT EXISTS prompt_video_polished text,
   ADD COLUMN IF NOT EXISTS prompt_first_frame text,
+  ADD COLUMN IF NOT EXISTS prompt_first_frame_polished text,
   ADD COLUMN IF NOT EXISTS prompt_last_frame text;
 
 COMMENT ON COLUMN shots.duration IS 'Video duration in seconds';
 COMMENT ON COLUMN shots.prompt_video IS 'AI prompt for video generation';
+COMMENT ON COLUMN shots.prompt_video_polished IS 'AI prompt for video generation (polished)';
 COMMENT ON COLUMN shots.prompt_first_frame IS 'AI prompt for first frame generation';
+COMMENT ON COLUMN shots.prompt_first_frame_polished IS 'AI prompt for first frame generation (polished)';
 COMMENT ON COLUMN shots.prompt_last_frame IS 'AI prompt for last frame generation';
 
 ALTER TABLE project_parse_jobs

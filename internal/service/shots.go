@@ -9,20 +9,22 @@ import (
 )
 
 type Shot struct {
-	ID               string
-	SortIndex        int32
-	ShotNo           *int32
-	Description      *string
-	Cover            *string
-	Status           string
-	Duration         *float64
-	PromptVideo      *string
-	PromptFirstFrame *string
-	PromptLastFrame  *string
-	ImageCount       int64
-	VideoCount       int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                       string
+	SortIndex                int32
+	ShotNo                   *int32
+	Description              *string
+	Cover                    *string
+	Status                   string
+	Duration                 *float64
+	PromptVideo              *string
+	PromptVideoPolished      *string
+	PromptFirstFrame         *string
+	PromptFirstFramePolished *string
+	PromptLastFrame          *string
+	ImageCount               int64
+	VideoCount               int64
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type ShotRepo interface {
@@ -33,6 +35,7 @@ type ShotRepo interface {
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
 	UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (Shot, bool, bool, error)
 	UpdateCover(ctx context.Context, requesterUserID string, projectID string, shotID string, cover *string) (Shot, bool, bool, error)
+	UpdatePolishedPrompts(ctx context.Context, requesterUserID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (Shot, bool, bool, error)
 	ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListItems(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
@@ -78,21 +81,23 @@ type ShotDetail struct {
 }
 
 type ShotDetailShot struct {
-	ID               string
-	EpisodeID        string
-	SortIndex        int32
-	ShotNo           *int32
-	Description      *string
-	Cover            *string
-	Status           string
-	Duration         *float64
-	PromptVideo      *string
-	PromptFirstFrame *string
-	PromptLastFrame  *string
-	AdoptedVideoID   *string
-	AdoptedVideo     *ShotVideo
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                       string
+	EpisodeID                string
+	SortIndex                int32
+	ShotNo                   *int32
+	Description              *string
+	Cover                    *string
+	Status                   string
+	Duration                 *float64
+	PromptVideo              *string
+	PromptVideoPolished      *string
+	PromptFirstFrame         *string
+	PromptFirstFramePolished *string
+	PromptLastFrame          *string
+	AdoptedVideoID           *string
+	AdoptedVideo             *ShotVideo
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type ShotVideo struct {
@@ -397,6 +402,58 @@ func (s *ShotService) UpdateCover(ctx context.Context, userID string, projectID 
 			out.Cover = nil
 		} else {
 			out.Cover = &c
+		}
+	}
+	return out, nil
+}
+
+func (s *ShotService) UpdatePolishedPrompts(ctx context.Context, userID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (Shot, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Shot{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return Shot{}, errors.New("shot_id is required")
+	}
+	if promptVideoPolished == nil && promptFirstFramePolished == nil {
+		return Shot{}, errors.New("no fields to update")
+	}
+
+	if promptVideoPolished != nil {
+		p := strings.TrimSpace(*promptVideoPolished)
+		*promptVideoPolished = p
+	}
+	if promptFirstFramePolished != nil {
+		p := strings.TrimSpace(*promptFirstFramePolished)
+		*promptFirstFramePolished = p
+	}
+
+	out, projectOK, shotOK, err := s.repo.UpdatePolishedPrompts(ctx, userID, projectID, shotID, promptVideoPolished, promptFirstFramePolished)
+	if err != nil {
+		return Shot{}, err
+	}
+	if !projectOK {
+		return Shot{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return Shot{}, errors.New("shot not found")
+	}
+
+	if out.PromptVideoPolished != nil {
+		p := strings.TrimSpace(*out.PromptVideoPolished)
+		if p == "" {
+			out.PromptVideoPolished = nil
+		} else {
+			out.PromptVideoPolished = &p
+		}
+	}
+	if out.PromptFirstFramePolished != nil {
+		p := strings.TrimSpace(*out.PromptFirstFramePolished)
+		if p == "" {
+			out.PromptFirstFramePolished = nil
+		} else {
+			out.PromptFirstFramePolished = &p
 		}
 	}
 	return out, nil

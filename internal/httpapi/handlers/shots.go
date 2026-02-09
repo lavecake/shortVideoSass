@@ -62,20 +62,22 @@ func NewShotHandler(svc ShotService, models ModelService) *ShotHandler {
 }
 
 type ShotDTO struct {
-	ID               string   `json:"id"`
-	SortIndex        int32    `json:"sort_index"`
-	ShotNo           *int32   `json:"shot_no,omitempty"`
-	Description      *string  `json:"description,omitempty"`
-	Cover            *string  `json:"cover,omitempty"`
-	Status           string   `json:"status"`
-	Duration         *float64 `json:"duration,omitempty"`
-	PromptVideo      *string  `json:"prompt_video,omitempty"`
-	PromptFirstFrame *string  `json:"prompt_first_frame,omitempty"`
-	PromptLastFrame  *string  `json:"prompt_last_frame,omitempty"`
-	ImageCount       *int64   `json:"image_count,omitempty"`
-	VideoCount       *int64   `json:"video_count,omitempty"`
-	CreatedAt        string   `json:"created_at"`
-	UpdatedAt        string   `json:"updated_at"`
+	ID                       string   `json:"id"`
+	SortIndex                int32    `json:"sort_index"`
+	ShotNo                   *int32   `json:"shot_no,omitempty"`
+	Description              *string  `json:"description,omitempty"`
+	Cover                    *string  `json:"cover,omitempty"`
+	Status                   string   `json:"status"`
+	Duration                 *float64 `json:"duration,omitempty"`
+	PromptVideo              *string  `json:"prompt_video,omitempty"`
+	PromptVideoPolished      *string  `json:"prompt_video_polished,omitempty"`
+	PromptFirstFrame         *string  `json:"prompt_first_frame,omitempty"`
+	PromptFirstFramePolished *string  `json:"prompt_first_frame_polished,omitempty"`
+	PromptLastFrame          *string  `json:"prompt_last_frame,omitempty"`
+	ImageCount               *int64   `json:"image_count,omitempty"`
+	VideoCount               *int64   `json:"video_count,omitempty"`
+	CreatedAt                string   `json:"created_at"`
+	UpdatedAt                string   `json:"updated_at"`
 }
 
 type CreateShotRequest struct {
@@ -169,20 +171,22 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 		imageCount := s.ImageCount
 		videoCount := s.VideoCount
 		out = append(out, ShotDTO{
-			ID:               s.ID,
-			SortIndex:        s.SortIndex,
-			ShotNo:           s.ShotNo,
-			Description:      s.Description,
-			Cover:            s.Cover,
-			Status:           s.Status,
-			Duration:         s.Duration,
-			PromptVideo:      s.PromptVideo,
-			PromptFirstFrame: s.PromptFirstFrame,
-			PromptLastFrame:  s.PromptLastFrame,
-			ImageCount:       &imageCount,
-			VideoCount:       &videoCount,
-			CreatedAt:        s.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:        s.UpdatedAt.Format(time.RFC3339),
+			ID:                       s.ID,
+			SortIndex:                s.SortIndex,
+			ShotNo:                   s.ShotNo,
+			Description:              s.Description,
+			Cover:                    s.Cover,
+			Status:                   s.Status,
+			Duration:                 s.Duration,
+			PromptVideo:              s.PromptVideo,
+			PromptVideoPolished:      s.PromptVideoPolished,
+			PromptFirstFrame:         s.PromptFirstFrame,
+			PromptFirstFramePolished: s.PromptFirstFramePolished,
+			PromptLastFrame:          s.PromptLastFrame,
+			ImageCount:               &imageCount,
+			VideoCount:               &videoCount,
+			CreatedAt:                s.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:                s.UpdatedAt.Format(time.RFC3339),
 		})
 	}
 	response.OK(w, Paginated[ShotDTO]{Items: out, Total: total})
@@ -237,18 +241,20 @@ func (h *ShotHandler) CreateByEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := ShotDTO{
-		ID:               item.ID,
-		SortIndex:        item.SortIndex,
-		ShotNo:           item.ShotNo,
-		Description:      item.Description,
-		Cover:            item.Cover,
-		Status:           item.Status,
-		Duration:         item.Duration,
-		PromptVideo:      item.PromptVideo,
-		PromptFirstFrame: item.PromptFirstFrame,
-		PromptLastFrame:  item.PromptLastFrame,
-		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
+		ID:                       item.ID,
+		SortIndex:                item.SortIndex,
+		ShotNo:                   item.ShotNo,
+		Description:              item.Description,
+		Cover:                    item.Cover,
+		Status:                   item.Status,
+		Duration:                 item.Duration,
+		PromptVideo:              item.PromptVideo,
+		PromptVideoPolished:      item.PromptVideoPolished,
+		PromptFirstFrame:         item.PromptFirstFrame,
+		PromptFirstFramePolished: item.PromptFirstFramePolished,
+		PromptLastFrame:          item.PromptLastFrame,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.Created(w, out)
 }
@@ -298,19 +304,20 @@ func (h *ShotHandler) ReorderByEpisode(w http.ResponseWriter, r *http.Request) {
 }
 
 type SettingWithModelDTO struct {
-	ID                   string    `json:"id"`
-	Type                 string    `json:"type"`
-	Name                 string    `json:"name"`
-	Description          *string   `json:"description,omitempty"`
-	Origin               string    `json:"origin"`
-	GenerationPrompt     *string   `json:"generation_prompt,omitempty"`
-	PreferredModelID     *string   `json:"preferred_model_id,omitempty"`
-	PreferredModel       *ModelDTO `json:"preferred_model,omitempty"`
-	SelectedImageID      *string   `json:"selected_image_id,omitempty"`
-	SelectedImageAssetID *string   `json:"selected_image_asset_id,omitempty"`
-	SelectedImageURL     *string   `json:"selected_image_url,omitempty"`
-	CreatedAt            string    `json:"created_at"`
-	UpdatedAt            string    `json:"updated_at"`
+	ID                       string    `json:"id"`
+	Type                     string    `json:"type"`
+	Name                     string    `json:"name"`
+	Description              *string   `json:"description,omitempty"`
+	Origin                   string    `json:"origin"`
+	GenerationPrompt         *string   `json:"generation_prompt,omitempty"`
+	GenerationPromptPolished *string   `json:"generation_prompt_polished,omitempty"`
+	PreferredModelID         *string   `json:"preferred_model_id,omitempty"`
+	PreferredModel           *ModelDTO `json:"preferred_model,omitempty"`
+	SelectedImageID          *string   `json:"selected_image_id,omitempty"`
+	SelectedImageAssetID     *string   `json:"selected_image_asset_id,omitempty"`
+	SelectedImageURL         *string   `json:"selected_image_url,omitempty"`
+	CreatedAt                string    `json:"created_at"`
+	UpdatedAt                string    `json:"updated_at"`
 }
 
 func toSettingWithModelDTO(s service.Setting) SettingWithModelDTO {
@@ -328,39 +335,42 @@ func toSettingWithModelDTO(s service.Setting) SettingWithModelDTO {
 	}
 
 	return SettingWithModelDTO{
-		ID:                   s.ID,
-		Type:                 s.Type,
-		Name:                 s.Name,
-		Description:          s.Description,
-		Origin:               s.Origin,
-		GenerationPrompt:     s.GenerationPrompt,
-		PreferredModelID:     s.PreferredModelID,
-		PreferredModel:       preferredModel,
-		SelectedImageID:      s.SelectedImageID,
-		SelectedImageAssetID: s.SelectedImageAssetID,
-		SelectedImageURL:     s.SelectedImageURL,
-		CreatedAt:            s.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:            s.UpdatedAt.Format(time.RFC3339),
+		ID:                       s.ID,
+		Type:                     s.Type,
+		Name:                     s.Name,
+		Description:              s.Description,
+		Origin:                   s.Origin,
+		GenerationPrompt:         s.GenerationPrompt,
+		GenerationPromptPolished: s.GenerationPromptPolished,
+		PreferredModelID:         s.PreferredModelID,
+		PreferredModel:           preferredModel,
+		SelectedImageID:          s.SelectedImageID,
+		SelectedImageAssetID:     s.SelectedImageAssetID,
+		SelectedImageURL:         s.SelectedImageURL,
+		CreatedAt:                s.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                s.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
 type ShotDetailShotDTO struct {
-	ID               string           `json:"id"`
-	EpisodeID        string           `json:"episode_id"`
-	SortIndex        int32            `json:"sort_index"`
-	ShotNo           *int32           `json:"shot_no,omitempty"`
-	Description      *string          `json:"description,omitempty"`
-	Cover            *string          `json:"cover,omitempty"`
-	Status           string           `json:"status"`
-	Duration         *float64         `json:"duration,omitempty"`
-	PromptVideo      *string          `json:"prompt_video,omitempty"`
-	PromptFirstFrame *string          `json:"prompt_first_frame,omitempty"`
-	PromptLastFrame  *string          `json:"prompt_last_frame,omitempty"`
-	AdoptedVideoID   *string          `json:"adopted_video_id,omitempty"`
-	AdoptedVideo     *ShotVideoDTO    `json:"adopted_video,omitempty"`
-	AdoptedVideoJob  *ShotVideoJobDTO `json:"adopted_video_job,omitempty"`
-	CreatedAt        string           `json:"created_at"`
-	UpdatedAt        string           `json:"updated_at"`
+	ID                       string           `json:"id"`
+	EpisodeID                string           `json:"episode_id"`
+	SortIndex                int32            `json:"sort_index"`
+	ShotNo                   *int32           `json:"shot_no,omitempty"`
+	Description              *string          `json:"description,omitempty"`
+	Cover                    *string          `json:"cover,omitempty"`
+	Status                   string           `json:"status"`
+	Duration                 *float64         `json:"duration,omitempty"`
+	PromptVideo              *string          `json:"prompt_video,omitempty"`
+	PromptVideoPolished      *string          `json:"prompt_video_polished,omitempty"`
+	PromptFirstFrame         *string          `json:"prompt_first_frame,omitempty"`
+	PromptFirstFramePolished *string          `json:"prompt_first_frame_polished,omitempty"`
+	PromptLastFrame          *string          `json:"prompt_last_frame,omitempty"`
+	AdoptedVideoID           *string          `json:"adopted_video_id,omitempty"`
+	AdoptedVideo             *ShotVideoDTO    `json:"adopted_video,omitempty"`
+	AdoptedVideoJob          *ShotVideoJobDTO `json:"adopted_video_job,omitempty"`
+	CreatedAt                string           `json:"created_at"`
+	UpdatedAt                string           `json:"updated_at"`
 }
 
 type ShotDetailDTO struct {
@@ -481,22 +491,24 @@ func (h *ShotHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	out := ShotDetailDTO{
 		Shot: ShotDetailShotDTO{
-			ID:               item.Shot.ID,
-			EpisodeID:        item.Shot.EpisodeID,
-			SortIndex:        item.Shot.SortIndex,
-			ShotNo:           item.Shot.ShotNo,
-			Description:      item.Shot.Description,
-			Cover:            item.Shot.Cover,
-			Status:           item.Shot.Status,
-			Duration:         item.Shot.Duration,
-			PromptVideo:      item.Shot.PromptVideo,
-			PromptFirstFrame: item.Shot.PromptFirstFrame,
-			PromptLastFrame:  item.Shot.PromptLastFrame,
-			AdoptedVideoID:   item.Shot.AdoptedVideoID,
-			AdoptedVideo:     adoptedVideo,
-			AdoptedVideoJob:  adoptedVideoJob,
-			CreatedAt:        item.Shot.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:        item.Shot.UpdatedAt.Format(time.RFC3339),
+			ID:                       item.Shot.ID,
+			EpisodeID:                item.Shot.EpisodeID,
+			SortIndex:                item.Shot.SortIndex,
+			ShotNo:                   item.Shot.ShotNo,
+			Description:              item.Shot.Description,
+			Cover:                    item.Shot.Cover,
+			Status:                   item.Shot.Status,
+			Duration:                 item.Shot.Duration,
+			PromptVideo:              item.Shot.PromptVideo,
+			PromptVideoPolished:      item.Shot.PromptVideoPolished,
+			PromptFirstFrame:         item.Shot.PromptFirstFrame,
+			PromptFirstFramePolished: item.Shot.PromptFirstFramePolished,
+			PromptLastFrame:          item.Shot.PromptLastFrame,
+			AdoptedVideoID:           item.Shot.AdoptedVideoID,
+			AdoptedVideo:             adoptedVideo,
+			AdoptedVideoJob:          adoptedVideoJob,
+			CreatedAt:                item.Shot.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:                item.Shot.UpdatedAt.Format(time.RFC3339),
 		},
 		Scenes:     scenes,
 		Characters: characters,
@@ -548,18 +560,20 @@ func (h *ShotHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := ShotDTO{
-		ID:               item.ID,
-		SortIndex:        item.SortIndex,
-		ShotNo:           item.ShotNo,
-		Description:      item.Description,
-		Cover:            item.Cover,
-		Status:           item.Status,
-		Duration:         item.Duration,
-		PromptVideo:      item.PromptVideo,
-		PromptFirstFrame: item.PromptFirstFrame,
-		PromptLastFrame:  item.PromptLastFrame,
-		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
+		ID:                       item.ID,
+		SortIndex:                item.SortIndex,
+		ShotNo:                   item.ShotNo,
+		Description:              item.Description,
+		Cover:                    item.Cover,
+		Status:                   item.Status,
+		Duration:                 item.Duration,
+		PromptVideo:              item.PromptVideo,
+		PromptVideoPolished:      item.PromptVideoPolished,
+		PromptFirstFrame:         item.PromptFirstFrame,
+		PromptFirstFramePolished: item.PromptFirstFramePolished,
+		PromptLastFrame:          item.PromptLastFrame,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.OK(w, out)
 }
@@ -670,18 +684,20 @@ func (h *ShotHandler) PutCover(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := ShotDTO{
-		ID:               item.ID,
-		SortIndex:        item.SortIndex,
-		ShotNo:           item.ShotNo,
-		Description:      item.Description,
-		Cover:            item.Cover,
-		Status:           item.Status,
-		Duration:         item.Duration,
-		PromptVideo:      item.PromptVideo,
-		PromptFirstFrame: item.PromptFirstFrame,
-		PromptLastFrame:  item.PromptLastFrame,
-		CreatedAt:        item.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:        item.UpdatedAt.Format(time.RFC3339),
+		ID:                       item.ID,
+		SortIndex:                item.SortIndex,
+		ShotNo:                   item.ShotNo,
+		Description:              item.Description,
+		Cover:                    item.Cover,
+		Status:                   item.Status,
+		Duration:                 item.Duration,
+		PromptVideo:              item.PromptVideo,
+		PromptVideoPolished:      item.PromptVideoPolished,
+		PromptFirstFrame:         item.PromptFirstFrame,
+		PromptFirstFramePolished: item.PromptFirstFramePolished,
+		PromptLastFrame:          item.PromptLastFrame,
+		CreatedAt:                item.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:                item.UpdatedAt.Format(time.RFC3339),
 	}
 	response.OK(w, out)
 }

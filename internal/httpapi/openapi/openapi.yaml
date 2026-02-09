@@ -1078,6 +1078,21 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SettingId"
+    get:
+      tags: [Projects]
+      summary: Get setting
+      description: Gets a setting detail by id (includes image list when available).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSetting"
+                  - $ref: "#/components/schemas/EnvelopeError"
     patch:
       tags: [Projects]
       summary: Update setting
@@ -3068,6 +3083,26 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        duration:
+          type: number
+          format: double
+          nullable: true
+          description: Optional video duration in seconds.
+        prompt_video:
+          type: string
+          nullable: true
+        prompt_video_polished:
+          type: string
+          nullable: true
+        prompt_first_frame:
+          type: string
+          nullable: true
+        prompt_first_frame_polished:
+          type: string
+          nullable: true
+        prompt_last_frame:
+          type: string
+          nullable: true
         image_count:
           type: integer
           format: int64
@@ -3147,6 +3182,26 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        duration:
+          type: number
+          format: double
+          nullable: true
+          description: Optional video duration in seconds.
+        prompt_video:
+          type: string
+          nullable: true
+        prompt_video_polished:
+          type: string
+          nullable: true
+        prompt_first_frame:
+          type: string
+          nullable: true
+        prompt_first_frame_polished:
+          type: string
+          nullable: true
+        prompt_last_frame:
+          type: string
+          nullable: true
         adopted_video_id:
           type: string
           nullable: true
@@ -3184,6 +3239,9 @@ components:
           description: Setting origin enum string.
           example: manual
         generation_prompt:
+          type: string
+          nullable: true
+        generation_prompt_polished:
           type: string
           nullable: true
         selected_image_id:
@@ -3226,6 +3284,9 @@ components:
           description: Setting origin enum string.
           example: manual
         generation_prompt:
+          type: string
+          nullable: true
+        generation_prompt_polished:
           type: string
           nullable: true
         preferred_model_id:
@@ -4121,6 +4182,10 @@ components:
           type: string
           nullable: true
           description: Setting generation prompt (empty string clears it).
+        generation_prompt_polished:
+          type: string
+          nullable: true
+          description: Polished setting generation prompt (empty string clears it).
         prompt:
           type: string
           nullable: true
@@ -4306,7 +4371,19 @@ components:
       properties:
         description:
           type: string
-          description: Polish instruction
+          description: Text to polish.
+        style_code:
+          type: string
+          description: Project style code (e.g. "anime", "realistic"). Defaults to "anime".
+          example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with setting_id, the polished result is saved to settings.generation_prompt_polished.
+        setting_id:
+          type: string
+          nullable: true
+          description: Optional setting id to update. Requires project_id.
 
     PolishStoryboardRequest:
       type: object
@@ -4319,6 +4396,14 @@ components:
           type: string
           description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
           example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with shot_id, the polished result is saved to shots.prompt_first_frame_polished.
+        shot_id:
+          type: string
+          nullable: true
+          description: Optional shot id to update. Requires project_id.
 
     PolishVideoRequest:
       type: object
@@ -4331,6 +4416,14 @@ components:
           type: string
           description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
           example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with shot_id, the polished result is saved to shots.prompt_video_polished.
+        shot_id:
+          type: string
+          nullable: true
+          description: Optional shot id to update. Requires project_id.
 
     AssetResponse:
       type: object
