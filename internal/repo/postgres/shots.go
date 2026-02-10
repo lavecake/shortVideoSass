@@ -3800,6 +3800,173 @@ RETURNING
 	return job, true, true, nil
 }
 
+func (r *ShotRepo) CreateImageJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage, creditsCost int) (service.ShotImageJob, bool, bool, error) {
+	if creditsCost <= 0 {
+		return service.ShotImageJob{}, false, false, errors.New("credits_cost must be > 0")
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ShotImageJob{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, false, false, nil
+		}
+		return service.ShotImageJob{}, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := tx.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, true, false, nil
+		}
+		return service.ShotImageJob{}, true, false, err
+	}
+
+	const qModelOK = `
+SELECT 1
+FROM models m
+WHERE m.id = $1::uuid
+  AND m.is_active = true
+  AND m.type = 'images'::model_type
+`
+	if err := tx.QueryRow(ctx, qModelOK, modelID).Scan(&ok); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotImageJob{}, true, true, errors.New("invalid model")
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, true, true, errors.New("invalid model")
+		}
+		return service.ShotImageJob{}, true, true, err
+	}
+
+	// Mark shot as started once we accept a generation job.
+	// Keep `done` untouched so adopted shots stay `done` even if users generate again.
+	const qMarkShotInProgress = `
+UPDATE shots
+SET status = 'in_progress'::shot_status,
+    updated_at = now()
+WHERE id = $1::uuid
+  AND status = 'not_started'::shot_status
+`
+	if _, err := tx.Exec(ctx, qMarkShotInProgress, shotID); err != nil {
+		return service.ShotImageJob{}, true, true, err
+	}
+
+	// 1) Insert the job first (so we can use job_id as idempotency key)
+	const qInsert = `
+INSERT INTO shot_image_jobs (shot_id, requested_by_user_id, model_id, prompt_original, prompt_polished, output_count, params)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, nullif($5::text, ''), $6, coalesce($7::jsonb, '{}'::jsonb))
+RETURNING
+  id::text,
+  status::text,
+  model_id::text,
+  prompt_original,
+  prompt_polished,
+  output_count,
+  created_at
+`
+	var job service.ShotImageJob
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, modelID, promptOriginal, promptPolished, outputCount, jsonbParam(params)).Scan(
+		&job.ID,
+		&job.Status,
+		&job.ModelID,
+		&job.PromptOriginal,
+		&job.PromptPolished,
+		&job.OutputCount,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return service.ShotImageJob{}, true, true, errors.New("invalid model")
+		}
+		return service.ShotImageJob{}, true, true, err
+	}
+	job.CreatedAt = createdAt
+
+	// 2) Spend credits atomically; if insufficient, rollback (job won't exist)
+	// Lock user row
+	var balance int
+	const qBal = `
+SELECT credits_balance
+FROM users
+WHERE id = $1::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qBal, requesterUserID).Scan(&balance); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotImageJob{}, true, true, errors.New("user not found")
+		}
+		return service.ShotImageJob{}, true, true, err
+	}
+	if balance < creditsCost {
+		return service.ShotImageJob{}, true, true, &service.InsufficientCreditsError{Need: creditsCost, Balance: balance}
+	}
+
+	spendTypeCode := service.CreditLedgerSpendTypeShotImageJob
+	idempotencyKey := fmt.Sprintf("spend:%s:%s", spendTypeCode, job.ID)
+	memo := service.CreditLedgerMemoShotImageJobSpend(creditsCost)
+	meta, _ := json.Marshal(map[string]any{
+		"project_id":        projectID,
+		"shot_id":           shotID,
+		"shot_image_job_id": job.ID,
+		"model_id":          modelID,
+		"output_count":      outputCount,
+	})
+
+	const qSpend = `
+WITH ins AS (
+  INSERT INTO credit_ledger (user_id, kind, spend_type_code, delta_credits, idempotency_key, memo, metadata)
+  VALUES ($1::uuid, 'spend', $2, $3, $4, $5, $6::jsonb)
+  ON CONFLICT (idempotency_key) DO NOTHING
+  RETURNING 1
+)
+UPDATE users
+SET credits_balance = credits_balance + $3
+WHERE id = $1::uuid AND EXISTS (SELECT 1 FROM ins)
+`
+	delta := -creditsCost
+	if _, err := tx.Exec(ctx, qSpend, requesterUserID, spendTypeCode, delta, idempotencyKey, memo, jsonbBytesParam(meta)); err != nil {
+		return service.ShotImageJob{}, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ShotImageJob{}, true, true, err
+	}
+
+	return job, true, true, nil
+}
+
 func (r *ShotRepo) CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (service.ShotVideoJob, bool, bool, bool, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -3944,6 +4111,212 @@ RETURNING
 		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
 	}
 	job.CreatedAt = createdAt
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
+	}
+
+	return job, true, true, firstOK, lastOK, nil
+}
+
+func (r *ShotRepo) CreateVideoJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage, creditsCost int) (service.ShotVideoJob, bool, bool, bool, bool, error) {
+	if creditsCost <= 0 {
+		return service.ShotVideoJob{}, false, false, false, false, errors.New("credits_cost must be > 0")
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.ShotVideoJob{}, false, false, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, false, false, false, false, nil
+		}
+		return service.ShotVideoJob{}, false, false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := tx.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, true, false, false, false, nil
+		}
+		return service.ShotVideoJob{}, true, false, false, false, err
+	}
+
+	const qModelOK = `
+SELECT 1
+FROM models m
+WHERE m.id = $1::uuid
+  AND m.is_active = true
+  AND m.type = 'videos'::model_type
+`
+	if err := tx.QueryRow(ctx, qModelOK, modelID).Scan(&ok); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ShotVideoJob{}, true, true, false, false, errors.New("invalid model")
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, true, true, false, false, errors.New("invalid model")
+		}
+		return service.ShotVideoJob{}, true, true, false, false, err
+	}
+
+	firstOK := true
+	if firstFrameImageID != nil {
+		const qFirstOK = `
+SELECT 1
+FROM shot_images si
+WHERE si.id = $1::uuid
+  AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
+`
+		if err := tx.QueryRow(ctx, qFirstOK, *firstFrameImageID, shotID).Scan(&ok); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.ShotVideoJob{}, true, true, false, true, nil
+			}
+			return service.ShotVideoJob{}, true, true, false, true, err
+		}
+	}
+
+	lastOK := true
+	if lastFrameImageID != nil {
+		const qLastOK = `
+SELECT 1
+FROM shot_images si
+WHERE si.id = $1::uuid
+  AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
+`
+		if err := tx.QueryRow(ctx, qLastOK, *lastFrameImageID, shotID).Scan(&ok); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return service.ShotVideoJob{}, true, true, true, false, nil
+			}
+			return service.ShotVideoJob{}, true, true, true, false, err
+		}
+	}
+
+	// Mark shot as started once we accept a generation job.
+	// Keep `done` untouched so adopted shots stay `done` even if users generate again.
+	const qMarkShotInProgress = `
+UPDATE shots
+SET status = 'in_progress'::shot_status,
+    updated_at = now()
+WHERE id = $1::uuid
+  AND status = 'not_started'::shot_status
+`
+	if _, err := tx.Exec(ctx, qMarkShotInProgress, shotID); err != nil {
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
+	}
+
+	// 1) Insert the job first (so we can use job_id as idempotency key)
+	const qInsert = `
+INSERT INTO shot_video_jobs (shot_id, requested_by_user_id, mode, model_id, duration_seconds, first_frame_image_id, last_frame_image_id, params)
+VALUES ($1::uuid, $2::uuid, $3::video_mode, $4::uuid, $5, $6::uuid, $7::uuid, coalesce($8::jsonb, '{}'::jsonb))
+RETURNING
+  id::text,
+  status::text,
+  mode::text,
+  model_id::text,
+  duration_seconds,
+  first_frame_image_id::text,
+  last_frame_image_id::text,
+  created_at
+`
+	var job service.ShotVideoJob
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, shotID, requesterUserID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, jsonbParam(params)).Scan(
+		&job.ID,
+		&job.Status,
+		&job.Mode,
+		&job.ModelID,
+		&job.DurationSeconds,
+		&job.FirstFrameImageID,
+		&job.LastFrameImageID,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return service.ShotVideoJob{}, true, true, firstOK, lastOK, errors.New("invalid model")
+		}
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
+	}
+	job.CreatedAt = createdAt
+
+	// 2) Spend credits atomically; if insufficient, rollback (job won't exist)
+	// Lock user row
+	var balance int
+	const qBal = `
+SELECT credits_balance
+FROM users
+WHERE id = $1::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qBal, requesterUserID).Scan(&balance); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ShotVideoJob{}, true, true, firstOK, lastOK, errors.New("user not found")
+		}
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
+	}
+	if balance < creditsCost {
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, &service.InsufficientCreditsError{Need: creditsCost, Balance: balance}
+	}
+
+	spendTypeCode := service.CreditLedgerSpendTypeShotVideoJob
+	idempotencyKey := fmt.Sprintf("spend:%s:%s", spendTypeCode, job.ID)
+	memo := service.CreditLedgerMemoShotVideoJobSpend(creditsCost)
+	meta, _ := json.Marshal(map[string]any{
+		"project_id":           projectID,
+		"shot_id":              shotID,
+		"shot_video_job_id":    job.ID,
+		"mode":                 mode,
+		"model_id":             modelID,
+		"duration_seconds":     durationSeconds,
+		"first_frame_image_id": firstFrameImageID,
+		"last_frame_image_id":  lastFrameImageID,
+	})
+
+	const qSpend = `
+WITH ins AS (
+  INSERT INTO credit_ledger (user_id, kind, spend_type_code, delta_credits, idempotency_key, memo, metadata)
+  VALUES ($1::uuid, 'spend', $2, $3, $4, $5, $6::jsonb)
+  ON CONFLICT (idempotency_key) DO NOTHING
+  RETURNING 1
+)
+UPDATE users
+SET credits_balance = credits_balance + $3
+WHERE id = $1::uuid AND EXISTS (SELECT 1 FROM ins)
+`
+	delta := -creditsCost
+	if _, err := tx.Exec(ctx, qSpend, requesterUserID, spendTypeCode, delta, idempotencyKey, memo, jsonbBytesParam(meta)); err != nil {
+		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return service.ShotVideoJob{}, true, true, firstOK, lastOK, err

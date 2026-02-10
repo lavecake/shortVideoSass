@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -1447,6 +1447,12 @@ func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := h.svc.CreateImageJob(r.Context(), userID, projectID, shotID, modelID, promptOriginal, req.PromptPolished, req.OutputCount, params)
 	if err != nil {
+		var icErr *service.InsufficientCreditsError
+		if errors.As(err, &icErr) {
+			response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+			return
+		}
+
 		switch err.Error() {
 		case "project not found", "shot not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
@@ -1957,6 +1963,12 @@ func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := h.svc.CreateVideoJob(r.Context(), userID, projectID, shotID, req.Mode, modelID, req.DurationSeconds, firstFrameImageID, lastFrameImageID, params)
 	if err != nil {
+		var icErr *service.InsufficientCreditsError
+		if errors.As(err, &icErr) {
+			response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+			return
+		}
+
 		switch err.Error() {
 		case "project not found", "shot not found", "first frame image not found", "last frame image not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())

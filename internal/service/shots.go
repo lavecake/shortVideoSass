@@ -56,7 +56,9 @@ type ShotRepo interface {
 	ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, bool, bool, error)
 	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
+	CreateImageJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage, creditsCost int) (ShotImageJob, bool, bool, error)
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
+	CreateVideoJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage, creditsCost int) (ShotVideoJob, bool, bool, bool, bool, error)
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
@@ -66,11 +68,22 @@ type ShotRepo interface {
 }
 
 type ShotService struct {
-	repo ShotRepo
+	repo                ShotRepo
+	imageJobCreditsCost int
+	videoJobCreditsCost int
 }
 
-func NewShotService(repo ShotRepo) *ShotService {
-	return &ShotService{repo: repo}
+type ShotCreditsConfig struct {
+	ImageJobCreditsCost int
+	VideoJobCreditsCost int
+}
+
+func NewShotService(repo ShotRepo, credits ShotCreditsConfig) *ShotService {
+	return &ShotService{
+		repo:                repo,
+		imageJobCreditsCost: credits.ImageJobCreditsCost,
+		videoJobCreditsCost: credits.VideoJobCreditsCost,
+	}
 }
 
 type ShotDetail struct {
@@ -1198,7 +1211,17 @@ func (s *ShotService) CreateImageJob(ctx context.Context, userID string, project
 		return ShotImageJob{}, errors.New("output_count must be > 0")
 	}
 
-	job, projectOK, shotOK, err := s.repo.CreateImageJob(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params)
+	var (
+		job       ShotImageJob
+		projectOK bool
+		shotOK    bool
+		err       error
+	)
+	if s.imageJobCreditsCost > 0 {
+		job, projectOK, shotOK, err = s.repo.CreateImageJobCharged(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params, s.imageJobCreditsCost)
+	} else {
+		job, projectOK, shotOK, err = s.repo.CreateImageJob(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params)
+	}
 	if err != nil {
 		return ShotImageJob{}, err
 	}
@@ -1286,7 +1309,19 @@ func (s *ShotService) CreateVideoJob(ctx context.Context, userID string, project
 		}
 	}
 
-	job, projectOK, shotOK, firstOK, lastOK, err := s.repo.CreateVideoJob(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params)
+	var (
+		job       ShotVideoJob
+		projectOK bool
+		shotOK    bool
+		firstOK   bool
+		lastOK    bool
+		err       error
+	)
+	if s.videoJobCreditsCost > 0 {
+		job, projectOK, shotOK, firstOK, lastOK, err = s.repo.CreateVideoJobCharged(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params, s.videoJobCreditsCost)
+	} else {
+		job, projectOK, shotOK, firstOK, lastOK, err = s.repo.CreateVideoJob(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params)
+	}
 	if err != nil {
 		return ShotVideoJob{}, err
 	}

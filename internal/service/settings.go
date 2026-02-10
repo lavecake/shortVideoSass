@@ -59,6 +59,7 @@ type SettingRepo interface {
 	GetByID(ctx context.Context, requesterUserID string, projectID string, settingID string) (Setting, bool, bool, error)
 	Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, bool, error)
 	CreateGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage) (SettingGenerationJob, bool, bool, error)
+	CreateGenerationJobCharged(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage, creditsCost int) (SettingGenerationJob, bool, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
 	ListActiveGenerationJobsBySettingID(ctx context.Context, requesterUserID string, projectID string, settingID string, limit *int32) ([]SettingGenerationJob, bool, bool, error)
 	ListImagesByGenerationJobID(ctx context.Context, requesterUserID string, projectID string, jobID string) ([]SettingImage, bool, bool, error)
@@ -74,11 +75,16 @@ type SettingRepo interface {
 }
 
 type SettingService struct {
-	repo SettingRepo
+	repo                     SettingRepo
+	generationJobCreditsCost int
 }
 
-func NewSettingService(repo SettingRepo) *SettingService {
-	return &SettingService{repo: repo}
+type SettingCreditsConfig struct {
+	GenerationJobCreditsCost int
+}
+
+func NewSettingService(repo SettingRepo, credits SettingCreditsConfig) *SettingService {
+	return &SettingService{repo: repo, generationJobCreditsCost: credits.GenerationJobCreditsCost}
 }
 
 func (s *SettingService) List(ctx context.Context, userID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]Setting, error) {
@@ -302,7 +308,17 @@ func (s *SettingService) CreateGenerationJob(ctx context.Context, userID string,
 		params = nil
 	}
 
-	job, projectOK, settingOK, err := s.repo.CreateGenerationJob(ctx, userID, projectID, settingID, modelID, prompt, oc, params)
+	var (
+		job       SettingGenerationJob
+		projectOK bool
+		settingOK bool
+		err       error
+	)
+	if s.generationJobCreditsCost > 0 {
+		job, projectOK, settingOK, err = s.repo.CreateGenerationJobCharged(ctx, userID, projectID, settingID, modelID, prompt, oc, params, s.generationJobCreditsCost)
+	} else {
+		job, projectOK, settingOK, err = s.repo.CreateGenerationJob(ctx, userID, projectID, settingID, modelID, prompt, oc, params)
+	}
 	if err != nil {
 		return SettingGenerationJob{}, err
 	}

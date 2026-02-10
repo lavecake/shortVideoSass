@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -250,19 +250,19 @@ func (h *SettingHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(item.Images) > 0 {
 		out.Images = make([]SettingImageDTO, 0, len(item.Images))
-			for _, img := range item.Images {
-				out.Images = append(out.Images, SettingImageDTO{
-					ID:         img.ID,
-					AssetID:    img.AssetID,
-					URL:        img.URL,
-					Source:     img.Source,
-					IsSelected: img.IsSelected,
-					Status:     img.Status,
-					Error:      img.Error,
-					CreatedAt:  img.CreatedAt.Format(time.RFC3339),
-				})
-			}
+		for _, img := range item.Images {
+			out.Images = append(out.Images, SettingImageDTO{
+				ID:         img.ID,
+				AssetID:    img.AssetID,
+				URL:        img.URL,
+				Source:     img.Source,
+				IsSelected: img.IsSelected,
+				Status:     img.Status,
+				Error:      img.Error,
+				CreatedAt:  img.CreatedAt.Format(time.RFC3339),
+			})
 		}
+	}
 
 	response.OK(w, out)
 }
@@ -399,6 +399,12 @@ func (h *SettingHandler) CreateGenerationJob(w http.ResponseWriter, r *http.Requ
 
 	job, err := h.svc.CreateGenerationJob(r.Context(), userID, projectID, settingID, modelID, prompt, req.OutputCount, params)
 	if err != nil {
+		var icErr *service.InsufficientCreditsError
+		if errors.As(err, &icErr) {
+			response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+			return
+		}
+
 		switch err.Error() {
 		case "project not found", "setting not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())

@@ -374,6 +374,159 @@ RETURNING
 	return job, true, true, nil
 }
 
+func (r *SettingRepo) CreateGenerationJobCharged(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage, creditsCost int) (service.SettingGenerationJob, bool, bool, error) {
+	if creditsCost <= 0 {
+		return service.SettingGenerationJob{}, false, false, errors.New("credits_cost must be > 0")
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return service.SettingGenerationJob{}, false, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := tx.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, false, false, nil
+		}
+		return service.SettingGenerationJob{}, false, false, err
+	}
+
+	const qSettingOK = `
+SELECT 1
+FROM settings s
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+	if err := tx.QueryRow(ctx, qSettingOK, settingID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, false, nil
+		}
+		return service.SettingGenerationJob{}, true, false, err
+	}
+
+	const qModelOK = `
+SELECT 1
+FROM models m
+WHERE m.id = $1::uuid
+  AND m.is_active = true
+  AND m.type = 'images'::model_type
+`
+	if err := tx.QueryRow(ctx, qModelOK, modelID).Scan(&ok); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		return service.SettingGenerationJob{}, true, true, err
+	}
+
+	// 1) Insert the job first (so we can use job_id as idempotency key)
+	const qInsert = `
+INSERT INTO setting_generation_jobs (setting_id, requested_by_user_id, model_id, prompt, output_count, params)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, coalesce($6::jsonb, '{}'::jsonb))
+RETURNING
+  id::text,
+  status::text,
+  model_id::text,
+  prompt,
+  output_count,
+  created_at
+`
+	var job service.SettingGenerationJob
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, qInsert, settingID, requesterUserID, modelID, prompt, outputCount, jsonbParam(params)).Scan(
+		&job.ID,
+		&job.Status,
+		&job.ModelID,
+		&job.Prompt,
+		&job.OutputCount,
+		&createdAt,
+	); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return service.SettingGenerationJob{}, true, true, errors.New("invalid model")
+		}
+		return service.SettingGenerationJob{}, true, true, err
+	}
+	job.SettingID = settingID
+	job.CreatedAt = createdAt
+
+	// 2) Spend credits atomically; if insufficient, rollback (job won't exist)
+	// Lock user row
+	var balance int
+	const qBal = `
+SELECT credits_balance
+FROM users
+WHERE id = $1::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qBal, requesterUserID).Scan(&balance); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.SettingGenerationJob{}, true, true, errors.New("user not found")
+		}
+		return service.SettingGenerationJob{}, true, true, err
+	}
+	if balance < creditsCost {
+		return service.SettingGenerationJob{}, true, true, &service.InsufficientCreditsError{Need: creditsCost, Balance: balance}
+	}
+
+	spendTypeCode := service.CreditLedgerSpendTypeSettingGenerationJob
+	idempotencyKey := fmt.Sprintf("spend:%s:%s", spendTypeCode, job.ID)
+	memo := service.CreditLedgerMemoSettingGenerationJobSpend(creditsCost)
+	meta, _ := json.Marshal(map[string]any{
+		"project_id":                projectID,
+		"setting_id":                settingID,
+		"setting_generation_job_id": job.ID,
+		"model_id":                  modelID,
+		"output_count":              outputCount,
+	})
+
+	const qSpend = `
+WITH ins AS (
+  INSERT INTO credit_ledger (user_id, kind, spend_type_code, delta_credits, idempotency_key, memo, metadata)
+  VALUES ($1::uuid, 'spend', $2, $3, $4, $5, $6::jsonb)
+  ON CONFLICT (idempotency_key) DO NOTHING
+  RETURNING 1
+)
+UPDATE users
+SET credits_balance = credits_balance + $3
+WHERE id = $1::uuid AND EXISTS (SELECT 1 FROM ins)
+`
+	delta := -creditsCost
+	if _, err := tx.Exec(ctx, qSpend, requesterUserID, spendTypeCode, delta, idempotencyKey, memo, jsonbBytesParam(meta)); err != nil {
+		return service.SettingGenerationJob{}, true, true, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.SettingGenerationJob{}, true, true, err
+	}
+
+	return job, true, true, nil
+}
+
 func (r *SettingRepo) CreateWithGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, prompt string, modelID string, outputCount int32, params json.RawMessage) (service.Setting, service.SettingGenerationJob, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
