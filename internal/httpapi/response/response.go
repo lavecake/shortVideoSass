@@ -10,6 +10,7 @@ const (
 	CodeUnauthenticated = 1
 	CodeBusinessError   = 2
 	CodeNotAllowed      = 3
+	CodeInsufficientCredits = 4
 )
 
 type Envelope[T any] struct {
@@ -38,6 +39,9 @@ func Err(w http.ResponseWriter, status int, code, message string) {
 		appCode = CodeUnauthenticated
 		JSON(w, http.StatusUnauthorized, Envelope[any]{Code: appCode, Message: message, Data: nil})
 		return
+	}
+	if code == "insufficient_credits" {
+		appCode = CodeInsufficientCredits
 	}
 	if status == http.StatusForbidden || code == "not_allowed" {
 		appCode = CodeNotAllowed

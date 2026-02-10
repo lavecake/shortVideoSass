@@ -1297,12 +1297,25 @@ WHERE s.id = $1::uuid
 		return true, false, false, err
 	}
 
-	const qDelete = `
-DELETE FROM setting_images
-WHERE id = $1::uuid
-  AND setting_id = $2::uuid
-RETURNING 1
+	const qSelected = `
+SELECT 1
+FROM setting_images si
+WHERE si.id = $1::uuid
+  AND si.setting_id = $2::uuid
+  AND si.is_selected = true
 `
+	if err := r.pool.QueryRow(ctx, qSelected, settingImageID, settingID).Scan(&ok); err == nil {
+		return true, true, true, service.ErrDeleteSelectedSettingImageNotAllowed
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return true, true, false, err
+	}
+
+	const qDelete = `
+	DELETE FROM setting_images
+	WHERE id = $1::uuid
+	  AND setting_id = $2::uuid
+	RETURNING 1
+	`
 	if err := r.pool.QueryRow(ctx, qDelete, settingImageID, settingID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, true, false, nil

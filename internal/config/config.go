@@ -26,6 +26,11 @@ type Config struct {
 	PublicURL   string
 	DatabaseURL string
 
+	// Credits charged per parse job (script parsing enqueue).
+	//
+	// 0 means no charge.
+	ParseJobCreditsCost int
+
 	JWTSecret string
 	JWTIssuer string
 	JWTTTL    time.Duration
@@ -67,6 +72,7 @@ func FromEnv() Config {
 		HTTPAddr:    httpAddr,
 		PublicURL:   fullPublicURL, // http://host.docker.internal:8080 http://localhost:8080
 		DatabaseURL: os.Getenv("DATABASE_URL"),
+		ParseJobCreditsCost: getenvInt("PARSE_JOB_CREDITS_COST", 0),
 		JWTSecret:   os.Getenv("JWT_SECRET"),
 		JWTIssuer:   getenv("JWT_ISSUER", "inspoflow"),
 		JWTTTL:      time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,

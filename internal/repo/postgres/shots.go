@@ -3466,12 +3466,24 @@ WHERE s.id = $1::uuid
 		return true, false, false, err
 	}
 
-	const qDelete = `
-DELETE FROM shot_videos
-WHERE id = $1::uuid
-  AND shot_id = $2::uuid
-RETURNING 1
+	const qAdopted = `
+SELECT 1
+FROM shots s
+WHERE s.id = $1::uuid
+  AND s.adopted_video_id = $2::uuid
 `
+	if err := r.pool.QueryRow(ctx, qAdopted, shotID, shotVideoID).Scan(&ok); err == nil {
+		return true, true, true, service.ErrDeleteAdoptedShotVideoNotAllowed
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return true, true, false, err
+	}
+
+	const qDelete = `
+	DELETE FROM shot_videos
+	WHERE id = $1::uuid
+	  AND shot_id = $2::uuid
+	RETURNING 1
+	`
 	if err := r.pool.QueryRow(ctx, qDelete, shotVideoID, shotID).Scan(&ok); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, true, false, nil

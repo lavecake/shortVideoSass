@@ -10,6 +10,7 @@ import (
 
 	"inspoflow/internal/httpapi/middleware"
 	"inspoflow/internal/httpapi/response"
+	"inspoflow/internal/service"
 )
 
 func TestDeleteShotVideo(t *testing.T) {
@@ -125,5 +126,41 @@ func TestDeleteShotVideo(t *testing.T) {
 			t.Fatalf("data.ok=%v, want true", env.Data["ok"])
 		}
 	})
-}
 
+	t.Run("adopted_video_not_allowed", func(t *testing.T) {
+		called := false
+		svc := &shotServiceStub{
+			deleteVideoFn: func(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error {
+				called = true
+				return service.ErrDeleteAdoptedShotVideoNotAllowed
+			},
+		}
+		h := NewShotHandler(svc, nil)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/projects/p1/shots/s1/videos/v1", nil)
+		req.SetPathValue("projectId", "p1")
+		req.SetPathValue("shotId", "s1")
+		req.SetPathValue("videoId", "v1")
+		req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+		rr := httptest.NewRecorder()
+		h.DeleteVideo(rr, req)
+
+		if !called {
+			t.Fatalf("service DeleteVideo not called")
+		}
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+		}
+		var env response.Envelope[any]
+		if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if env.Code != response.CodeNotAllowed {
+			t.Fatalf("code=%d, want %d (not allowed)", env.Code, response.CodeNotAllowed)
+		}
+		if env.Message != service.ErrDeleteAdoptedShotVideoNotAllowed.Error() {
+			t.Fatalf("message=%q, want %q", env.Message, service.ErrDeleteAdoptedShotVideoNotAllowed.Error())
+		}
+	})
+}

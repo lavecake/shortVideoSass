@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -616,17 +617,102 @@ func (r *ProjectRepo) CreateParseJob(ctx context.Context, projectID, scriptURL s
 	sql := `
 INSERT INTO project_parse_jobs (project_id, script_url, episode_id, style_code, status)
 VALUES ($1, $2, $3, $4, 'queued')
-RETURNING id, project_id, script_url, episode_id, style_code, status, created_at
+RETURNING id, project_id, script_url, episode_id, style_code, charged_user_id::text, charged_credits, status, created_at
 `
 	var j service.ParseJob
 	var status string
 	err := r.pool.QueryRow(ctx, sql, projectID, scriptURL, episodeID, styleCode).Scan(
-		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt,
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &j.ChargedUserID, &j.ChargedCredits, &status, &j.CreatedAt,
 	)
 	if err != nil {
 		return service.ParseJob{}, fmt.Errorf("insert parse job: %w", err)
 	}
 	j.Status = status
+	return j, nil
+}
+
+func (r *ProjectRepo) CreateParseJobCharged(
+	ctx context.Context,
+	requesterUserID string,
+	projectID string,
+	scriptURL string,
+	episodeID string,
+	styleCode string,
+	creditsCost int,
+) (service.ParseJob, error) {
+	if creditsCost <= 0 {
+		return service.ParseJob{}, errors.New("credits_cost must be > 0")
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return service.ParseJob{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	// 1) Insert the job first (so we can use job_id as idempotency key)
+	const qJob = `
+INSERT INTO project_parse_jobs (project_id, script_url, episode_id, style_code, status, charged_user_id, charged_credits)
+VALUES ($1, $2, $3, $4, 'queued', $5::uuid, $6)
+RETURNING id, project_id, script_url, episode_id, style_code, charged_user_id::text, charged_credits, status, created_at
+`
+	var j service.ParseJob
+	var status string
+	if err := tx.QueryRow(ctx, qJob, projectID, scriptURL, episodeID, styleCode, requesterUserID, creditsCost).Scan(
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &j.ChargedUserID, &j.ChargedCredits, &status, &j.CreatedAt,
+	); err != nil {
+		return service.ParseJob{}, fmt.Errorf("insert parse job: %w", err)
+	}
+	j.Status = status
+
+	// 2) Spend credits atomically; if insufficient, rollback (job won't exist)
+	// Lock user row
+	var balance int
+	const qBal = `
+SELECT credits_balance
+FROM users
+WHERE id = $1::uuid
+FOR UPDATE
+`
+	if err := tx.QueryRow(ctx, qBal, requesterUserID).Scan(&balance); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ParseJob{}, errors.New("user not found")
+		}
+		return service.ParseJob{}, err
+	}
+	if balance < creditsCost {
+		return service.ParseJob{}, &service.InsufficientCreditsError{Need: creditsCost, Balance: balance}
+	}
+
+	idempotencyKey := fmt.Sprintf("spend:parse_job:%s", j.ID)
+	memo := fmt.Sprintf("Parse script: %d credits", creditsCost)
+	meta, _ := json.Marshal(map[string]any{
+		"project_id":   projectID,
+		"parse_job_id": j.ID,
+		"episode_id":   episodeID,
+		"style_code":   styleCode,
+	})
+
+	const spendTypeCode = "parse_job"
+	const qSpend = `
+WITH ins AS (
+  INSERT INTO credit_ledger (user_id, kind, spend_type_code, delta_credits, idempotency_key, memo, metadata)
+  VALUES ($1::uuid, 'spend', $2, $3, $4, $5, $6::jsonb)
+  ON CONFLICT (idempotency_key) DO NOTHING
+  RETURNING 1
+)
+UPDATE users
+SET credits_balance = credits_balance + $3
+WHERE id = $1::uuid AND EXISTS (SELECT 1 FROM ins)
+`
+	delta := -creditsCost
+	if _, err := tx.Exec(ctx, qSpend, requesterUserID, spendTypeCode, delta, idempotencyKey, memo, jsonbBytesParam(meta)); err != nil {
+		return service.ParseJob{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return service.ParseJob{}, err
+	}
 	return j, nil
 }
 
@@ -666,6 +752,8 @@ SELECT
   coalesce(j.script_url, ''),
   coalesce(j.episode_id::text, ''),
   coalesce(j.style_code, ''),
+  nullif(j.charged_user_id::text, ''),
+  j.charged_credits,
   j.status::text,
   j.error_message,
   j.created_at,
@@ -702,6 +790,8 @@ ORDER BY j.created_at DESC
 			&j.ScriptURL,
 			&j.EpisodeID,
 			&j.StyleCode,
+			&j.ChargedUserID,
+			&j.ChargedCredits,
 			&j.Status,
 			&j.ErrorMessage,
 			&createdAt,
@@ -795,6 +885,8 @@ SELECT
   coalesce(j.script_url, ''),
   coalesce(j.episode_id::text, ''),
   coalesce(j.style_code, ''),
+  nullif(j.charged_user_id::text, ''),
+  j.charged_credits,
   j.status::text,
   j.error_message,
   j.created_at,
@@ -813,6 +905,8 @@ WHERE j.project_id = $1::uuid
 		&out.ScriptURL,
 		&out.EpisodeID,
 		&out.StyleCode,
+		&out.ChargedUserID,
+		&out.ChargedCredits,
 		&out.Status,
 		&out.ErrorMessage,
 		&createdAt,
@@ -868,6 +962,8 @@ SELECT
   coalesce(j.script_url, ''),
   coalesce(j.episode_id::text, ''),
   coalesce(j.style_code, ''),
+  nullif(j.charged_user_id::text, ''),
+  j.charged_credits,
   j.status::text,
   j.error_message,
   j.created_at,
@@ -898,6 +994,8 @@ WHERE j.project_id = $1::uuid
 			&j.ScriptURL,
 			&j.EpisodeID,
 			&j.StyleCode,
+			&j.ChargedUserID,
+			&j.ChargedCredits,
 			&j.Status,
 			&j.ErrorMessage,
 			&createdAt,
@@ -915,7 +1013,7 @@ WHERE j.project_id = $1::uuid
 
 func (r *ProjectRepo) GetQueuedParseJobs(ctx context.Context, limit int) ([]service.ParseJob, error) {
 	sql := `
-SELECT id, project_id, script_url, episode_id, style_code, status, created_at
+SELECT id, project_id, script_url, episode_id, style_code, charged_user_id::text, charged_credits, status, created_at
 FROM project_parse_jobs
 WHERE status = 'queued'
 ORDER BY created_at ASC
@@ -931,30 +1029,13 @@ LIMIT $1
 	for rows.Next() {
 		var j service.ParseJob
 		var status string
-		if err := rows.Scan(&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt); err != nil {
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &j.ChargedUserID, &j.ChargedCredits, &status, &j.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan parse job: %w", err)
 		}
 		j.Status = status
 		jobs = append(jobs, j)
 	}
 	return jobs, nil
-}
-
-func (r *ProjectRepo) UpdateParseJobStatus(ctx context.Context, jobID string, status string, errMsg *string) error {
-	sql := `
-UPDATE project_parse_jobs
-SET status = $2::job_status,
-    started_at = CASE WHEN $2 = 'running' THEN now() ELSE started_at END,
-    finished_at = CASE WHEN $2 IN ('succeeded', 'failed') THEN now() ELSE finished_at END,
-    error_message = $3,
-    updated_at = now()
-WHERE id = $1
-`
-	_, err := r.pool.Exec(ctx, sql, jobID, status, errMsg)
-	if err != nil {
-		return fmt.Errorf("update parse job status: %w", err)
-	}
-	return nil
 }
 
 func (r *ProjectRepo) GetParseJob(ctx context.Context, jobID string) (service.ParseJob, bool, error) {

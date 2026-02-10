@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1853,6 +1854,10 @@ func (h *ShotHandler) DeleteVideo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.svc.DeleteVideo(r.Context(), userID, projectID, shotID, shotVideoID); err != nil {
+		if errors.Is(err, service.ErrDeleteAdoptedShotVideoNotAllowed) {
+			response.Err(w, http.StatusForbidden, "not_allowed", err.Error())
+			return
+		}
 		switch err.Error() {
 		case "project not found", "shot not found", "shot video not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
