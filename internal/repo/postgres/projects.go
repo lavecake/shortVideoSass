@@ -18,25 +18,10 @@ type ProjectRepo struct {
 	pool *pgxpool.Pool
 }
 
-func wrapOutdatedProjectSchemaError(err error) error {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return err
-	}
-	// Most common drift: old DB missing new script_status column/type.
-	if pgErr.Code == "42703" && strings.Contains(pgErr.Message, "script_status") {
-		return fmt.Errorf("database schema is outdated (missing projects.script_status); run `bash scripts/migrate-db.sh` (or set AUTO_MIGRATE=1 on startup): %w", err)
-	}
-	if pgErr.Code == "42704" && strings.Contains(pgErr.Message, "project_script_status") {
-		return fmt.Errorf("database schema is outdated (missing type project_script_status); run `bash scripts/migrate-db.sh` (or set AUTO_MIGRATE=1 on startup): %w", err)
-	}
-	return err
-}
-
 func (r *ProjectRepo) ListByOwner(ctx context.Context, ownerUserID string, query *string, limit *int32, offset *int32) ([]service.Project, error) {
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.script_status::text, p.created_at, p.updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
 FROM projects p
 LEFT JOIN assets a ON a.id = p.cover_asset_id
 WHERE p.deleted_at IS NULL
@@ -72,7 +57,7 @@ ORDER BY p.updated_at DESC
 
 	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
-		return nil, wrapOutdatedProjectSchemaError(err)
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -80,15 +65,15 @@ ORDER BY p.updated_at DESC
 	for rows.Next() {
 		var p service.Project
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt); err != nil {
-			return nil, wrapOutdatedProjectSchemaError(err)
+		if err := rows.Scan(&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt); err != nil {
+			return nil, err
 		}
 		p.CreatedAt = createdAt
 		p.UpdatedAt = updatedAt
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, wrapOutdatedProjectSchemaError(err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -98,6 +83,7 @@ func (r *ProjectRepo) Create(ctx context.Context, ownerUserID string, name strin
 	if err != nil {
 		return service.Project{}, err
 	}
+
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
@@ -120,16 +106,15 @@ RETURNING
   aspect_ratio::text,
   coalesce(style_code, ''),
   (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
-  script_status::text,
   created_at,
   updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	if err := tx.QueryRow(ctx, q, ownerUserID, name, coverAssetID, aspectRatio, styleCode).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	); err != nil {
-		return service.Project{}, wrapOutdatedProjectSchemaError(err)
+		return service.Project{}, err
 	}
 
 	const qInitTeam = `
@@ -158,7 +143,7 @@ ON CONFLICT (project_id, user_id) DO NOTHING
 
 func (r *ProjectRepo) GetByIDAndOwner(ctx context.Context, ownerUserID string, projectID string) (service.Project, bool, error) {
 	const q = `
-SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.script_status::text, p.created_at, p.updated_at
+SELECT p.id, p.name, p.aspect_ratio::text, coalesce(p.style_code, ''), coalesce(a.url, a.storage_key) AS cover_url, p.created_at, p.updated_at
 FROM projects p
 LEFT JOIN assets a ON a.id = p.cover_asset_id
 WHERE p.id = $2
@@ -176,13 +161,13 @@ WHERE p.id = $2
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx, q, ownerUserID, projectID).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Project{}, false, nil
 		}
-		return service.Project{}, false, wrapOutdatedProjectSchemaError(err)
+		return service.Project{}, false, err
 	}
 	p.CreatedAt = createdAt
 	p.UpdatedAt = updatedAt
@@ -257,20 +242,19 @@ RETURNING
   aspect_ratio::text,
   coalesce(style_code, ''),
   (SELECT coalesce(a.url, a.storage_key) FROM assets a WHERE a.id = cover_asset_id) AS cover_url,
-  script_status::text,
   created_at,
   updated_at
 `
 	var p service.Project
 	var createdAt, updatedAt time.Time
 	err = tx.QueryRow(ctx, q, requesterUserID, projectID, name, aspectRatio, styleCode, coverAssetID).Scan(
-		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &p.ScriptStatus, &createdAt, &updatedAt,
+		&p.ID, &p.Name, &p.AspectRatio, &p.StyleCode, &p.CoverURL, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.Project{}, false, nil
 		}
-		return service.Project{}, false, wrapOutdatedProjectSchemaError(err)
+		return service.Project{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return service.Project{}, false, err
@@ -278,35 +262,6 @@ RETURNING
 	p.CreatedAt = createdAt
 	p.UpdatedAt = updatedAt
 	return p, true, nil
-}
-
-func (r *ProjectRepo) UpdateScriptStatus(ctx context.Context, ownerUserID string, projectID string, status string) error {
-	const q = `
-UPDATE projects p
-SET
-  script_status = $3::project_script_status,
-  updated_at = now()
-WHERE p.id = $2
-  AND p.deleted_at IS NULL
-  AND (
-    p.owner_user_id = $1::uuid
-    OR EXISTS (
-      SELECT 1
-      FROM project_members pm
-      WHERE pm.project_id = p.id
-        AND pm.user_id = $1::uuid
-        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
-    )
-  )
-`
-	tag, err := r.pool.Exec(ctx, q, ownerUserID, projectID, status)
-	if err != nil {
-		return wrapOutdatedProjectSchemaError(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return errors.New("project not found or permission denied")
-	}
-	return nil
 }
 
 func (r *ProjectRepo) SoftDelete(ctx context.Context, ownerUserID string, projectID string) (bool, error) {
@@ -655,4 +610,383 @@ JOIN users u ON u.id = updated.user_id
 		return service.ProjectTeamMember{}, true, false, err
 	}
 	return m, true, true, nil
+}
+
+func (r *ProjectRepo) CreateParseJob(ctx context.Context, projectID, scriptURL string, episodeID string, styleCode string) (service.ParseJob, error) {
+	sql := `
+INSERT INTO project_parse_jobs (project_id, script_url, episode_id, style_code, status)
+VALUES ($1, $2, $3, $4, 'queued')
+RETURNING id, project_id, script_url, episode_id, style_code, status, created_at
+`
+	var j service.ParseJob
+	var status string
+	err := r.pool.QueryRow(ctx, sql, projectID, scriptURL, episodeID, styleCode).Scan(
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt,
+	)
+	if err != nil {
+		return service.ParseJob{}, fmt.Errorf("insert parse job: %w", err)
+	}
+	j.Status = status
+	return j, nil
+}
+
+func (r *ProjectRepo) ListParseJobsByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.ParseJob, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, errors.New("invalid project_id")
+		}
+		return nil, false, err
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+SELECT
+  j.id::text,
+  j.project_id::text,
+  coalesce(j.script_url, ''),
+  coalesce(j.episode_id::text, ''),
+  coalesce(j.style_code, ''),
+  j.status::text,
+  j.error_message,
+  j.created_at,
+  j.started_at,
+  j.finished_at,
+  j.updated_at
+FROM project_parse_jobs j
+WHERE j.project_id = $1::uuid
+ORDER BY j.created_at DESC
+`)
+	args := []any{projectID}
+	if limit != nil {
+		args = append(args, *limit)
+		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
+	}
+	if offset != nil {
+		args = append(args, *offset)
+		sb.WriteString(fmt.Sprintf(" OFFSET $%d", len(args)))
+	}
+
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+
+	var out []service.ParseJob
+	for rows.Next() {
+		var j service.ParseJob
+		var createdAt time.Time
+		if err := rows.Scan(
+			&j.ID,
+			&j.ProjectID,
+			&j.ScriptURL,
+			&j.EpisodeID,
+			&j.StyleCode,
+			&j.Status,
+			&j.ErrorMessage,
+			&createdAt,
+			&j.StartedAt,
+			&j.FinishedAt,
+			&j.UpdatedAt,
+		); err != nil {
+			return nil, true, err
+		}
+		j.CreatedAt = createdAt
+		out = append(out, j)
+	}
+	return out, true, rows.Err()
+}
+
+func (r *ProjectRepo) CountParseJobsByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return 0, true, errors.New("invalid project_id")
+		}
+		return 0, false, err
+	}
+
+	const q = `
+SELECT COUNT(1)
+FROM project_parse_jobs j
+WHERE j.project_id = $1::uuid
+`
+	var total int64
+	if err := r.pool.QueryRow(ctx, q, projectID).Scan(&total); err != nil {
+		return 0, true, err
+	}
+	if total < 0 {
+		total = 0
+	}
+	return total, true, nil
+}
+
+func (r *ProjectRepo) GetParseJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (service.ParseJob, bool, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ParseJob{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ParseJob{}, true, false, errors.New("invalid project_id")
+		}
+		return service.ParseJob{}, false, false, err
+	}
+
+	const q = `
+SELECT
+  j.id::text,
+  j.project_id::text,
+  coalesce(j.script_url, ''),
+  coalesce(j.episode_id::text, ''),
+  coalesce(j.style_code, ''),
+  j.status::text,
+  j.error_message,
+  j.created_at,
+  j.started_at,
+  j.finished_at,
+  j.updated_at
+FROM project_parse_jobs j
+WHERE j.project_id = $1::uuid
+  AND j.id = $2::uuid
+`
+	var out service.ParseJob
+	var createdAt time.Time
+	if err := r.pool.QueryRow(ctx, q, projectID, jobID).Scan(
+		&out.ID,
+		&out.ProjectID,
+		&out.ScriptURL,
+		&out.EpisodeID,
+		&out.StyleCode,
+		&out.Status,
+		&out.ErrorMessage,
+		&createdAt,
+		&out.StartedAt,
+		&out.FinishedAt,
+		&out.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ParseJob{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.ParseJob{}, true, false, errors.New("invalid job_id")
+		}
+		return service.ParseJob{}, true, false, err
+	}
+	out.CreatedAt = createdAt
+	return out, true, true, nil
+}
+
+func (r *ProjectRepo) ListParseJobsByIDs(ctx context.Context, requesterUserID string, projectID string, jobIDs []string) ([]service.ParseJob, bool, error) {
+	const qCheck = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qCheck, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, errors.New("invalid project_id")
+		}
+		return nil, false, err
+	}
+
+	const q = `
+SELECT
+  j.id::text,
+  j.project_id::text,
+  coalesce(j.script_url, ''),
+  coalesce(j.episode_id::text, ''),
+  coalesce(j.style_code, ''),
+  j.status::text,
+  j.error_message,
+  j.created_at,
+  j.started_at,
+  j.finished_at,
+  j.updated_at
+FROM project_parse_jobs j
+WHERE j.project_id = $1::uuid
+  AND j.id = ANY($2::uuid[])
+`
+	rows, err := r.pool.Query(ctx, q, projectID, jobIDs)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, true, errors.New("invalid job_id")
+		}
+		return nil, true, err
+	}
+	defer rows.Close()
+
+	var out []service.ParseJob
+	for rows.Next() {
+		var j service.ParseJob
+		var createdAt time.Time
+		if err := rows.Scan(
+			&j.ID,
+			&j.ProjectID,
+			&j.ScriptURL,
+			&j.EpisodeID,
+			&j.StyleCode,
+			&j.Status,
+			&j.ErrorMessage,
+			&createdAt,
+			&j.StartedAt,
+			&j.FinishedAt,
+			&j.UpdatedAt,
+		); err != nil {
+			return nil, true, err
+		}
+		j.CreatedAt = createdAt
+		out = append(out, j)
+	}
+	return out, true, rows.Err()
+}
+
+func (r *ProjectRepo) GetQueuedParseJobs(ctx context.Context, limit int) ([]service.ParseJob, error) {
+	sql := `
+SELECT id, project_id, script_url, episode_id, style_code, status, created_at
+FROM project_parse_jobs
+WHERE status = 'queued'
+ORDER BY created_at ASC
+LIMIT $1
+`
+	rows, err := r.pool.Query(ctx, sql, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query queued parse jobs: %w", err)
+	}
+	defer rows.Close()
+
+	var jobs []service.ParseJob
+	for rows.Next() {
+		var j service.ParseJob
+		var status string
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan parse job: %w", err)
+		}
+		j.Status = status
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
+func (r *ProjectRepo) UpdateParseJobStatus(ctx context.Context, jobID string, status string, errMsg *string) error {
+	sql := `
+UPDATE project_parse_jobs
+SET status = $2::job_status,
+    started_at = CASE WHEN $2 = 'running' THEN now() ELSE started_at END,
+    finished_at = CASE WHEN $2 IN ('succeeded', 'failed') THEN now() ELSE finished_at END,
+    error_message = $3,
+    updated_at = now()
+WHERE id = $1
+`
+	_, err := r.pool.Exec(ctx, sql, jobID, status, errMsg)
+	if err != nil {
+		return fmt.Errorf("update parse job status: %w", err)
+	}
+	return nil
+}
+
+func (r *ProjectRepo) GetParseJob(ctx context.Context, jobID string) (service.ParseJob, bool, error) {
+	sql := `
+SELECT id, project_id, script_url, episode_id, style_code, status, created_at
+FROM project_parse_jobs
+WHERE id = $1
+`
+	var j service.ParseJob
+	var status string
+	err := r.pool.QueryRow(ctx, sql, jobID).Scan(
+		&j.ID, &j.ProjectID, &j.ScriptURL, &j.EpisodeID, &j.StyleCode, &status, &j.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.ParseJob{}, false, nil
+		}
+		return service.ParseJob{}, false, fmt.Errorf("get parse job: %w", err)
+	}
+	j.Status = status
+	return j, true, nil
+}
+
+func (r *ProjectRepo) GetProjectOwnerID(ctx context.Context, projectID string) (string, error) {
+	sql := `SELECT owner_user_id::text FROM projects WHERE id = $1`
+	var ownerID string
+	err := r.pool.QueryRow(ctx, sql, projectID).Scan(&ownerID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errors.New("project not found")
+		}
+		return "", fmt.Errorf("get project owner: %w", err)
+	}
+	return ownerID, nil
 }

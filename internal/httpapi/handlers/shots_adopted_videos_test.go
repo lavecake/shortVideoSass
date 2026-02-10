@@ -15,8 +15,8 @@ import (
 
 type shotServiceStub struct {
 	listByEpisodeFn       func(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
-	listAdoptedFn         func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
-	countAdoptedFn        func(ctx context.Context, userID string, projectID string) (int64, error)
+	listAdoptedFn         func(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
+	countAdoptedFn        func(ctx context.Context, userID string, projectID string, query *string) (int64, error)
 	getDetailFn           func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
 	updateDescriptionFn   func(ctx context.Context, userID string, projectID string, shotID string, description *string) (service.Shot, error)
 	updateCoverFn         func(ctx context.Context, userID string, projectID string, shotID string, cover *string) (service.Shot, error)
@@ -31,6 +31,7 @@ type shotServiceStub struct {
 	getVideoJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
 	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
+	deleteVideoFn         func(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error
 }
 
 func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
@@ -93,17 +94,17 @@ func (s *shotServiceStub) ReplaceItems(ctx context.Context, userID string, proje
 func (s *shotServiceStub) Delete(ctx context.Context, userID string, projectID string, shotID string) error {
 	panic("not implemented")
 }
-func (s *shotServiceStub) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
+func (s *shotServiceStub) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
 	if s.listAdoptedFn == nil {
 		return nil, nil
 	}
-	return s.listAdoptedFn(ctx, userID, projectID, limit, offset)
+	return s.listAdoptedFn(ctx, userID, projectID, query, limit, offset)
 }
-func (s *shotServiceStub) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+func (s *shotServiceStub) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
 	if s.countAdoptedFn == nil {
 		return 0, nil
 	}
-	return s.countAdoptedFn(ctx, userID, projectID)
+	return s.countAdoptedFn(ctx, userID, projectID, query)
 }
 func (s *shotServiceStub) ListVideos(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
 	if s.listVideosFn == nil {
@@ -174,6 +175,12 @@ func (s *shotServiceStub) GetVideoJob(ctx context.Context, userID string, projec
 func (s *shotServiceStub) DeleteImage(ctx context.Context, userID string, projectID string, shotID string, shotImageID string) error {
 	panic("not implemented")
 }
+func (s *shotServiceStub) DeleteVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error {
+	if s.deleteVideoFn == nil {
+		return nil
+	}
+	return s.deleteVideoFn(ctx, userID, projectID, shotID, shotVideoID)
+}
 func (s *shotServiceStub) AdoptVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, error) {
 	panic("not implemented")
 }
@@ -181,13 +188,16 @@ func (s *shotServiceStub) AdoptVideo(ctx context.Context, userID string, project
 func TestListAdoptedVideosByProject_DefaultPagination(t *testing.T) {
 	called := false
 	svc := &shotServiceStub{
-		listAdoptedFn: func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
+		listAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
 			called = true
 			if userID != "u1" {
 				t.Fatalf("userID=%q, want %q", userID, "u1")
 			}
 			if projectID != "p" {
 				t.Fatalf("projectID=%q, want %q", projectID, "p")
+			}
+			if query != nil {
+				t.Fatalf("query=%v, want nil", query)
 			}
 			if limit == nil || *limit != 20 {
 				t.Fatalf("limit=%v, want 20", limit)
@@ -197,12 +207,15 @@ func TestListAdoptedVideosByProject_DefaultPagination(t *testing.T) {
 			}
 			return []service.AdoptedShotVideo{}, nil
 		},
-		countAdoptedFn: func(ctx context.Context, userID string, projectID string) (int64, error) {
+		countAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
 			if userID != "u1" {
 				t.Fatalf("userID=%q, want %q", userID, "u1")
 			}
 			if projectID != "p" {
 				t.Fatalf("projectID=%q, want %q", projectID, "p")
+			}
+			if query != nil {
+				t.Fatalf("query=%v, want nil", query)
 			}
 			return 0, nil
 		},
@@ -240,7 +253,10 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	st := time.Unix(1700000100, 0).UTC()
 	mt := time.Unix(1700000200, 0).UTC()
 	svc := &shotServiceStub{
-		listAdoptedFn: func(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
+		listAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
+			if query != nil {
+				t.Fatalf("query=%v, want nil", query)
+			}
 			return []service.AdoptedShotVideo{
 				{
 					EpisodeID:       "e1",
@@ -281,9 +297,10 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 					},
 					Video: service.ShotVideo{
 						ID:        "v1",
-						AssetID:   "a1",
+						AssetID:   ptrString("a1"),
 						URL:       &url,
 						JobID:     &jobID,
+						Status:    "succeeded",
 						CreatedAt: ts,
 					},
 				},
@@ -310,7 +327,10 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 				CreatedAt: time.Unix(1700000300, 0).UTC(),
 			}, nil
 		},
-		countAdoptedFn: func(ctx context.Context, userID string, projectID string) (int64, error) {
+		countAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
+			if query != nil {
+				t.Fatalf("query=%v, want nil", query)
+			}
 			return 1, nil
 		},
 	}
@@ -362,7 +382,7 @@ func TestListAdoptedVideosByProject_MapsFields(t *testing.T) {
 	if got.ShotDescription == nil || *got.ShotDescription != "desc" {
 		t.Fatalf("shot_description=%v, want %q", got.ShotDescription, "desc")
 	}
-	if got.Video.ID != "v1" || got.Video.AssetID != "a1" || got.Video.JobID == nil || *got.Video.JobID != "j1" {
+	if got.Video.ID != "v1" || got.Video.AssetID == nil || *got.Video.AssetID != "a1" || got.Video.JobID == nil || *got.Video.JobID != "j1" {
 		t.Fatalf("unexpected video: %#v", got.Video)
 	}
 	if got.Video.URL == nil || *got.Video.URL != url {
@@ -415,6 +435,40 @@ func TestListAdoptedVideosByProject_Unauthorized(t *testing.T) {
 
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status=%d, want %d", rr.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestListAdoptedVideosByProject_QueryParam(t *testing.T) {
+	called := false
+	svc := &shotServiceStub{
+		listAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error) {
+			called = true
+			if query == nil || *query != "Alice" {
+				t.Fatalf("query=%v, want %q", query, "Alice")
+			}
+			return []service.AdoptedShotVideo{}, nil
+		},
+		countAdoptedFn: func(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
+			if query == nil || *query != "Alice" {
+				t.Fatalf("query=%v, want %q", query, "Alice")
+			}
+			return 0, nil
+		},
+	}
+	h := NewShotHandler(svc, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p/shots/adopted-videos?q=Alice", nil)
+	req.SetPathValue("projectId", "p")
+	req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+	rr := httptest.NewRecorder()
+	h.ListAdoptedVideosByProject(rr, req)
+
+	if !called {
+		t.Fatalf("service ListAdoptedVideosByProject not called")
+	}
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 	}
 }
 

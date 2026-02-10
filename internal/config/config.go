@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ type AlipayConfig struct {
 
 type Config struct {
 	HTTPAddr    string
+	PublicURL   string
 	DatabaseURL string
 
 	JWTSecret string
@@ -56,9 +58,14 @@ type AIGCConfig struct {
 
 func FromEnv() Config {
 	_ = loadDotEnv(".env")
+	httpAddr := getenv("HTTP_ADDR", ":8080")
+	publicURL := getenv("PUBLIC_URL", "http://localhost")
+
+	fullPublicURL := fmt.Sprintf("%s%s", strings.TrimSuffix(publicURL, "/"), httpAddr)
 
 	return Config{
-		HTTPAddr:    getenv("HTTP_ADDR", ":8080"),
+		HTTPAddr:    httpAddr,
+		PublicURL:   fullPublicURL, // http://host.docker.internal:8080 http://localhost:8080
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		JWTSecret:   os.Getenv("JWT_SECRET"),
 		JWTIssuer:   getenv("JWT_ISSUER", "inspoflow"),

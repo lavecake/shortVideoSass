@@ -42,8 +42,8 @@ func TestGetImageJob_ImagesURLArray(t *testing.T) {
 				t.Fatalf("ListImagesByJob args userID=%q projectID=%q shotID=%q jobID=%q", userID, projectID, shotID, jobID)
 			}
 			return []service.ShotImage{
-				{ID: "i1", AssetID: "a1", URL: &url1, Source: "generated", JobID: ptrString("j1"), CreatedAt: ts},
-				{ID: "i2", AssetID: "a2", URL: &url2, Source: "generated", JobID: ptrString("j1"), CreatedAt: ts},
+				{ID: "i1", AssetID: ptrString("a1"), URL: &url1, Source: "generated", Status: "succeeded", JobID: ptrString("j1"), CreatedAt: ts},
+				{ID: "i2", AssetID: ptrString("a2"), URL: &url2, Source: "generated", Status: "succeeded", JobID: ptrString("j1"), CreatedAt: ts},
 			}, nil
 		},
 	}

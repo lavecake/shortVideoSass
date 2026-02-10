@@ -539,6 +539,94 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/projects/{projectId}/parse:
+    post:
+      tags: [Projects]
+      summary: Parse script from URL
+      description: |
+        Parses a script file from a URL.
+        Supports batch processing (list of items).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParseScriptRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseScriptResponse"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "400":
+          $ref: "#/components/responses/BusinessError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/parse-jobs:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: List parse jobs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size (default 20, max 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: offset
+          in: query
+          required: false
+          description: Page offset (default 0, >= 0).
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseJobs"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/projects/{projectId}/parse-jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Projects]
+      summary: Get parse job
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeParseJobItems"
+                  - $ref: "#/components/schemas/EnvelopeError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/team-members:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -672,31 +760,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  /api/v1/projects/{projectId}/parse:
-    parameters:
-      - $ref: "#/components/parameters/ProjectId"
-    post:
-      tags: [Projects]
-      summary: Parse script into project structured data
-      description: |
-        Calls AI service to parse a script (from a URL) into characters, scenes, props, episodes, and shots.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ParseScriptRequest"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EnvelopeOk"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/projects/{projectId}/settings:
     parameters:
@@ -1015,6 +1078,21 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SettingId"
+    get:
+      tags: [Projects]
+      summary: Get setting
+      description: Gets a setting detail by id (includes image list when available).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeSetting"
+                  - $ref: "#/components/schemas/EnvelopeError"
     patch:
       tags: [Projects]
       summary: Update setting
@@ -1084,7 +1162,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: selected
@@ -1261,6 +1339,7 @@ paths:
                   - $ref: "#/components/schemas/EnvelopeError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/episodes/batch:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1743,7 +1822,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -1855,7 +1934,7 @@ paths:
         - name: all
           in: query
           required: false
-          description: When true, returns an object containing `items`, `total`, and active `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
+          description: When true, returns an object containing `items`, `total`, and `generating_jobs` (queued/running) so clients can recover job IDs after refresh.
           schema:
             type: boolean
         - name: limit
@@ -1882,6 +1961,26 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/EnvelopeShotVideos"
                   - $ref: "#/components/schemas/EnvelopeShotVideosAll"
+                  - $ref: "#/components/schemas/EnvelopeError"
+
+  /api/v1/projects/{projectId}/shots/{shotId}/videos/{videoId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ShotId"
+      - $ref: "#/components/parameters/ShotVideoId"
+    delete:
+      tags: [Shots]
+      summary: Delete shot video
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/EnvelopeOk"
                   - $ref: "#/components/schemas/EnvelopeError"
 
   /api/v1/projects/{projectId}/shots/{shotId}/adopted-video:
@@ -1919,6 +2018,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          description: Filter by shot description or shot settings (scene/character/item name).
+          schema:
+            type: string
+            maxLength: 100
         - name: limit
           in: query
           required: false
@@ -2138,6 +2244,13 @@ components:
       schema:
         type: string
       description: Shot image UUID
+    ShotVideoId:
+      name: videoId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Shot video UUID
 
   responses:
     BusinessError:
@@ -2752,6 +2865,11 @@ components:
         title:
           type: string
           nullable: true
+        latest_parse_job:
+          description: Latest parse job for this episode (nullable if never parsed).
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ParseJob"
         created_at:
           type: string
           format: date-time
@@ -2784,6 +2902,99 @@ components:
           type: integer
           format: int64
           minimum: 0
+
+    ParseJob:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        script_url:
+          type: string
+          nullable: true
+        episode_id:
+          type: string
+          nullable: true
+        style_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ParseJobPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParseJob"
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+
+    EnvelopeParseJob:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseJob"
+
+    EnvelopeParseJobs:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseJobPage"
+
+    EnvelopeParseJobItems:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          type: array
+          description: Parse jobs for the requested jobId(s) (comma-separated supported).
+          items:
+            $ref: "#/components/schemas/ParseJob"
     EpisodeBatchResult:
       type: object
       required: [items, created_count, skipped_count]
@@ -2879,6 +3090,26 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        duration:
+          type: number
+          format: double
+          nullable: true
+          description: Optional video duration in seconds.
+        prompt_video:
+          type: string
+          nullable: true
+        prompt_video_polished:
+          type: string
+          nullable: true
+        prompt_first_frame:
+          type: string
+          nullable: true
+        prompt_first_frame_polished:
+          type: string
+          nullable: true
+        prompt_last_frame:
+          type: string
+          nullable: true
         image_count:
           type: integer
           format: int64
@@ -2958,6 +3189,26 @@ components:
           type: string
           description: Shot status enum string.
           example: not_started
+        duration:
+          type: number
+          format: double
+          nullable: true
+          description: Optional video duration in seconds.
+        prompt_video:
+          type: string
+          nullable: true
+        prompt_video_polished:
+          type: string
+          nullable: true
+        prompt_first_frame:
+          type: string
+          nullable: true
+        prompt_first_frame_polished:
+          type: string
+          nullable: true
+        prompt_last_frame:
+          type: string
+          nullable: true
         adopted_video_id:
           type: string
           nullable: true
@@ -2995,6 +3246,9 @@ components:
           description: Setting origin enum string.
           example: manual
         generation_prompt:
+          type: string
+          nullable: true
+        generation_prompt_polished:
           type: string
           nullable: true
         selected_image_id:
@@ -3037,6 +3291,9 @@ components:
           description: Setting origin enum string.
           example: manual
         generation_prompt:
+          type: string
+          nullable: true
+        generation_prompt_polished:
           type: string
           nullable: true
         preferred_model_id:
@@ -3112,18 +3369,27 @@ components:
 
     ShotVideo:
       type: object
-      required: [id, asset_id, created_at]
+      required: [id, asset_id, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
         job_id:
           type: string
           nullable: true
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time
@@ -3265,12 +3531,13 @@ components:
 
     ShotImage:
       type: object
-      required: [id, asset_id, source, created_at]
+      required: [id, asset_id, source, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
@@ -3281,6 +3548,14 @@ components:
         job_id:
           type: string
           nullable: true
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time
@@ -3476,6 +3751,10 @@ components:
           nullable: true
         output_count:
           type: integer
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -3574,6 +3853,10 @@ components:
         last_frame_image_id:
           type: string
           nullable: true
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -3588,15 +3871,18 @@ components:
 
     ParseScriptItem:
       type: object
-      required: [url]
+      required: [url, episode_no]
       properties:
         url:
           type: string
           description: Script text file URL (e.g. from /common/upload).
         episode_no:
           type: integer
-          description: Episode number to parse into (default 1).
           minimum: 1
+          description: Episode number (starts from 1). If the episode doesn't exist, it will be created during parse.
+        title:
+          type: string
+          description: Optional episode title to be saved into episodes.title.
           nullable: true
         style_code:
           type: string
@@ -3608,6 +3894,54 @@ components:
       type: array
       items:
         $ref: "#/components/schemas/ParseScriptItem"
+
+    ParseScriptJobResult:
+      type: object
+      required: [index, job_id, status, episode_id, episode_no]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          description: Index in the request list.
+        job_id:
+          type: string
+          description: Created parse job ID (UUID).
+        status:
+          type: string
+          description: Job status enum string.
+          example: queued
+        episode_id:
+          type: string
+          description: Target episode ID (UUID).
+        episode_no:
+          type: integer
+          minimum: 1
+          description: Target episode number.
+
+    ParseScriptResponse:
+      type: object
+      required: [ok, jobs]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParseScriptJobResult"
+
+    EnvelopeParseScriptResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: success
+        data:
+          $ref: "#/components/schemas/ParseScriptResponse"
 
     EnvelopeShotVideoJob:
       type: object
@@ -3652,12 +3986,13 @@ components:
           description: Optional cover image URL to store on the shot (shots.cover). Empty string clears.
     SettingImage:
       type: object
-      required: [id, asset_id, source, is_selected, created_at]
+      required: [id, asset_id, source, is_selected, status, created_at]
       properties:
         id:
           type: string
         asset_id:
           type: string
+          nullable: true
         url:
           type: string
           nullable: true
@@ -3667,6 +4002,14 @@ components:
           example: generated
         is_selected:
           type: boolean
+        status:
+          type: string
+          description: succeeded|failed
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          description: Failure reason when status=failed.
         created_at:
           type: string
           format: date-time
@@ -3873,6 +4216,10 @@ components:
           type: string
           nullable: true
           description: Setting generation prompt (empty string clears it).
+        generation_prompt_polished:
+          type: string
+          nullable: true
+          description: Polished setting generation prompt (empty string clears it).
         prompt:
           type: string
           nullable: true
@@ -3897,6 +4244,10 @@ components:
           type: string
         output_count:
           type: integer
+        error_message:
+          type: string
+          nullable: true
+          description: Error message when status is failed.
         created_at:
           type: string
           format: date-time
@@ -4047,17 +4398,26 @@ components:
           type: string
           nullable: true
 
+
     PolishSimpleRequest:
       type: object
       required: [description]
       properties:
         description:
           type: string
-          example: "A brave female general in silver armor"
+          description: Text to polish.
         style_code:
           type: string
-          description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
+          description: Project style code (e.g. "anime", "realistic"). Defaults to "anime".
           example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with setting_id, the polished result is saved to settings.generation_prompt_polished.
+        setting_id:
+          type: string
+          nullable: true
+          description: Optional setting id to update. Requires project_id.
 
     PolishStoryboardRequest:
       type: object
@@ -4070,6 +4430,14 @@ components:
           type: string
           description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
           example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with shot_id, the polished result is saved to shots.prompt_first_frame_polished.
+        shot_id:
+          type: string
+          nullable: true
+          description: Optional shot id to update. Requires project_id.
 
     PolishVideoRequest:
       type: object
@@ -4082,6 +4450,14 @@ components:
           type: string
           description: Project style code (e.g. "anime", "cinematic"). Defaults to "anime".
           example: "anime"
+        project_id:
+          type: string
+          nullable: true
+          description: Optional project id. When provided together with shot_id, the polished result is saved to shots.prompt_video_polished.
+        shot_id:
+          type: string
+          nullable: true
+          description: Optional shot id to update. Requires project_id.
 
     AssetResponse:
       type: object

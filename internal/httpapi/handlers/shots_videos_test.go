@@ -17,8 +17,8 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	url1 := "https://example.com/1.mp4"
 
-	svc := &shotServiceStub{
-		listVideosFn: func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
+		svc := &shotServiceStub{
+			listVideosFn: func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
 			if userID != "u1" || projectID != "p1" || shotID != "s1" {
 				t.Fatalf("ListVideos args userID=%q projectID=%q shotID=%q", userID, projectID, shotID)
 			}
@@ -29,7 +29,7 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 				t.Fatalf("offset=%v, want 0", offset)
 			}
 			return []service.ShotVideo{
-				{ID: "v1", AssetID: "a1", URL: &url1, JobID: nil, CreatedAt: ts},
+				{ID: "v1", AssetID: ptrString("a1"), URL: &url1, Status: "succeeded", JobID: nil, CreatedAt: ts},
 			}, nil
 		},
 		countVideosFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {
@@ -66,7 +66,7 @@ func TestListShotVideos_DefaultReturnsArray(t *testing.T) {
 	if len(env.Data.Items) != 1 {
 		t.Fatalf("len(items)=%d, want 1", len(env.Data.Items))
 	}
-	if env.Data.Items[0].ID != "v1" || env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
+	if env.Data.Items[0].ID != "v1" || env.Data.Items[0].AssetID == nil || *env.Data.Items[0].AssetID != "a1" || env.Data.Items[0].URL == nil || *env.Data.Items[0].URL != url1 {
 		t.Fatalf("unexpected video: %#v", env.Data.Items[0])
 	}
 }
@@ -78,7 +78,7 @@ func TestListShotVideos_AllIncludesGeneratingJobs(t *testing.T) {
 	svc := &shotServiceStub{
 		listVideosFn: func(ctx context.Context, userID string, projectID string, shotID string, limit *int32, offset *int32) ([]service.ShotVideo, error) {
 			return []service.ShotVideo{
-				{ID: "v1", AssetID: "a1", URL: &url1, JobID: nil, CreatedAt: ts},
+				{ID: "v1", AssetID: ptrString("a1"), URL: &url1, Status: "succeeded", JobID: nil, CreatedAt: ts},
 			}, nil
 		},
 		countVideosFn: func(ctx context.Context, userID string, projectID string, shotID string) (int64, error) {

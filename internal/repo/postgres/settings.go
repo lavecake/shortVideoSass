@@ -19,6 +19,142 @@ type SettingRepo struct {
 	pool *pgxpool.Pool
 }
 
+func (r *SettingRepo) GetByID(ctx context.Context, requesterUserID string, projectID string, settingID string) (service.Setting, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Setting{}, false, false, err
+	}
+
+	const qGet = `
+SELECT
+  s.id::text,
+  s.type::text,
+  s.name,
+  s.description,
+  s.origin::text,
+  s.generation_prompt,
+  s.generation_prompt_polished,
+  s.preferred_model_id::text,
+  s.created_at,
+  s.updated_at,
+  sel.id::text,
+  a.id::text,
+  a.url
+FROM settings s
+LEFT JOIN LATERAL (
+  SELECT si.id, si.asset_id
+  FROM setting_images si
+  WHERE si.setting_id = s.id
+    AND si.is_selected = true
+  ORDER BY si.created_at DESC
+  LIMIT 1
+) sel ON true
+LEFT JOIN assets a ON a.id = sel.asset_id
+WHERE s.id = $1::uuid
+  AND s.project_id = $2::uuid
+  AND s.deleted_at IS NULL
+`
+
+	var s service.Setting
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, qGet, settingID, projectID).Scan(
+		&s.ID,
+		&s.Type,
+		&s.Name,
+		&s.Description,
+		&s.Origin,
+		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
+		&s.PreferredModelID,
+		&createdAt,
+		&updatedAt,
+		&s.SelectedImageID,
+		&s.SelectedImageAssetID,
+		&s.SelectedImageURL,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Setting{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, true, false, errors.New("invalid setting_id")
+		}
+		return service.Setting{}, true, false, err
+	}
+	s.CreatedAt = createdAt
+	s.UpdatedAt = updatedAt
+
+	const qImages = `
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	ORDER BY si.created_at DESC
+	`
+
+	rows, err := r.pool.Query(ctx, qImages, settingID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Setting{}, true, true, errors.New("invalid setting_id")
+		}
+		return service.Setting{}, true, true, err
+	}
+	defer rows.Close()
+
+	imgs := make([]service.SettingImage, 0)
+	for rows.Next() {
+		var img service.SettingImage
+		var assetID *string
+		var t time.Time
+		if err := rows.Scan(&img.ID, &assetID, &img.URL, &img.Source, &img.IsSelected, &img.Status, &img.Error, &t); err != nil {
+			return service.Setting{}, true, true, err
+		}
+		img.AssetID = assetID
+		img.CreatedAt = t
+		imgs = append(imgs, img)
+	}
+	if err := rows.Err(); err != nil {
+		return service.Setting{}, true, true, err
+	}
+	if len(imgs) > 0 {
+		s.Images = imgs
+	}
+
+	return s, true, true, nil
+}
+
 func (r *SettingRepo) Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (service.Setting, bool, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -83,6 +219,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -111,6 +248,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -298,6 +436,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -312,6 +451,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -397,6 +537,7 @@ SELECT
   j.model_id::text,
   j.prompt,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM setting_generation_jobs j
 JOIN settings s ON s.id = j.setting_id
@@ -412,6 +553,7 @@ WHERE s.project_id = $1::uuid
 		&job.ModelID,
 		&job.Prompt,
 		&job.OutputCount,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -468,18 +610,19 @@ WHERE s.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT
-  j.id::text,
-  j.status::text,
-  j.model_id::text,
-  j.prompt,
-  j.output_count,
-  j.created_at
-FROM setting_generation_jobs j
-WHERE j.setting_id = $1::uuid
-  AND j.status IN ('queued'::job_status, 'running'::job_status)
-ORDER BY j.created_at DESC, j.id ASC
-`)
+	SELECT
+	  j.id::text,
+	  j.status::text,
+	  j.model_id::text,
+	  j.prompt,
+	  j.output_count,
+	  j.error_message,
+	  j.created_at
+	FROM setting_generation_jobs j
+	WHERE j.setting_id = $1::uuid
+	  AND j.status IN ('queued'::job_status, 'running'::job_status)
+	ORDER BY j.created_at DESC, j.id ASC
+	`)
 
 	args := []any{settingID}
 	if limit != nil {
@@ -507,6 +650,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.ModelID,
 			&job.Prompt,
 			&job.OutputCount,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
@@ -571,9 +715,11 @@ SELECT
   a.url,
   si.source::text,
   si.is_selected,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.job_id = $1::uuid
 ORDER BY si.created_at ASC, si.id ASC
 `
@@ -590,17 +736,21 @@ ORDER BY si.created_at ASC, si.id ASC
 	out := make([]service.SettingImage, 0)
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -643,6 +793,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -707,6 +858,7 @@ ORDER BY s.type ASC, s.created_at DESC, s.name ASC
 			&s.Description,
 			&s.Origin,
 			&s.GenerationPrompt,
+			&s.GenerationPromptPolished,
 			&s.PreferredModelID,
 			&createdAt,
 			&updatedAt,
@@ -736,18 +888,20 @@ ORDER BY s.type ASC, s.created_at DESC, s.name ASC
 
 	var sbImages strings.Builder
 	sbImages.WriteString(`
-SELECT
-  si.id::text,
-  si.setting_id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id::text = ANY($1::text[])
-`)
+	SELECT
+	  si.id::text,
+	  si.setting_id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id::text = ANY($1::text[])
+	`)
 	if selectedImagesOnly {
 		sbImages.WriteString("  AND si.is_selected = true\n")
 	}
@@ -764,18 +918,22 @@ ORDER BY si.setting_id ASC, si.created_at DESC
 	for imgRows.Next() {
 		var img service.SettingImage
 		var sid string
+		var assetID *string
 		var createdAt time.Time
 		if err := imgRows.Scan(
 			&img.ID,
 			&sid,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		imagesBySettingID[sid] = append(imagesBySettingID[sid], img)
 	}
@@ -849,6 +1007,7 @@ SELECT COUNT(1)
 FROM setting_images si
 WHERE si.setting_id = $1::uuid
   AND si.id::text = ANY($2::text[])
+  AND si.status = 'succeeded'::shot_image_status
 `
 	var foundCount int
 	if err := tx.QueryRow(ctx, qCountImages, settingID, settingImageIDs).Scan(&foundCount); err != nil {
@@ -862,6 +1021,7 @@ WHERE si.setting_id = $1::uuid
 UPDATE setting_images
 SET is_selected = false
 WHERE setting_id = $1::uuid
+	  AND status = 'succeeded'::shot_image_status
 `
 	if _, err := tx.Exec(ctx, qClear, settingID); err != nil {
 		return nil, true, true, true, err
@@ -872,25 +1032,29 @@ UPDATE setting_images
 SET is_selected = true
 WHERE setting_id = $1::uuid
   AND id::text = ANY($2::text[])
+	  AND status = 'succeeded'::shot_image_status
 `
 	if _, err := tx.Exec(ctx, qSelect, settingID, settingImageIDs); err != nil {
 		return nil, true, true, true, err
 	}
 
 	const qImages = `
-SELECT
-  si.id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-  AND si.id::text = ANY($2::text[])
-ORDER BY si.created_at DESC, si.id ASC
-`
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	  AND si.id::text = ANY($2::text[])
+	  AND si.status = 'succeeded'::shot_image_status
+	ORDER BY si.created_at DESC, si.id ASC
+	`
 	rows, err := tx.Query(ctx, qImages, settingID, settingImageIDs)
 	if err != nil {
 		return nil, true, true, true, err
@@ -900,17 +1064,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.SettingImage, 0, len(settingImageIDs))
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -965,17 +1133,19 @@ WHERE s.id = $1::uuid
 
 	var sb strings.Builder
 	sb.WriteString(`
-SELECT
-  si.id::text,
-  si.asset_id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-`)
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	`)
 
 	args := []any{settingID}
 	if selected != nil {
@@ -1005,17 +1175,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.SettingImage, 0)
 	for rows.Next() {
 		var img service.SettingImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.IsSelected,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -1217,29 +1391,37 @@ WHERE id = $1::uuid
 
 	// Idempotent attach: if already linked, return that row.
 	const qExisting = `
-SELECT
-  si.id::text,
-  a.url,
-  si.source::text,
-  si.is_selected,
-  si.created_at
-FROM setting_images si
-JOIN assets a ON a.id = si.asset_id
-WHERE si.setting_id = $1::uuid
-  AND si.asset_id = $2::uuid
-ORDER BY si.created_at DESC
-LIMIT 1
-`
+	SELECT
+	  si.id::text,
+	  si.asset_id::text,
+	  a.url,
+	  si.source::text,
+	  si.is_selected,
+	  si.status::text,
+	  si.error_message,
+	  si.created_at
+	FROM setting_images si
+	LEFT JOIN assets a ON a.id = si.asset_id
+	WHERE si.setting_id = $1::uuid
+	  AND si.asset_id = $2::uuid
+	  AND si.status = 'succeeded'::shot_image_status
+	ORDER BY si.created_at DESC
+	LIMIT 1
+	`
 	var img service.SettingImage
+	var existingAssetID *string
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, qExisting, settingID, assetID).Scan(
 		&img.ID,
+		&existingAssetID,
 		&img.URL,
 		&img.Source,
 		&img.IsSelected,
+		&img.Status,
+		&img.Error,
 		&createdAt,
 	); err == nil {
-		img.AssetID = assetID
+		img.AssetID = existingAssetID
 		img.CreatedAt = createdAt
 		if err := tx.Commit(ctx); err != nil {
 			return service.SettingImage{}, true, true, true, err
@@ -1261,9 +1443,10 @@ RETURNING id::text, created_at
 		}
 		return service.SettingImage{}, true, true, true, err
 	}
-	img.AssetID = assetID
+	img.AssetID = &assetID
 	img.Source = source
 	img.IsSelected = selected
+	img.Status = "succeeded"
 	img.CreatedAt = createdAt
 
 	const qURL = `
@@ -1281,7 +1464,7 @@ WHERE id = $1::uuid
 	return img, true, true, true, nil
 }
 
-func (r *SettingRepo) Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (service.Setting, bool, bool, bool, error) {
+func (r *SettingRepo) Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string, generationPromptPolished *string) (service.Setting, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -1327,6 +1510,7 @@ WITH updated AS (
     name = CASE WHEN $3::text IS NULL THEN s.name ELSE $3::text END,
     description = CASE WHEN $4::text IS NULL THEN s.description ELSE NULLIF($4::text, '') END,
     generation_prompt = CASE WHEN $5::text IS NULL THEN s.generation_prompt ELSE NULLIF($5::text, '') END,
+    generation_prompt_polished = CASE WHEN $6::text IS NULL THEN s.generation_prompt_polished ELSE NULLIF($6::text, '') END,
     updated_at = now()
   WHERE s.id = $1::uuid
     AND s.project_id = $2::uuid
@@ -1338,6 +1522,7 @@ WITH updated AS (
     s.description,
     s.origin,
     s.generation_prompt,
+    s.generation_prompt_polished,
     s.preferred_model_id,
     s.created_at,
     s.updated_at
@@ -1349,6 +1534,7 @@ SELECT
   updated.description,
   updated.origin::text,
   updated.generation_prompt,
+  updated.generation_prompt_polished,
   updated.preferred_model_id::text,
   updated.created_at,
   updated.updated_at,
@@ -1369,13 +1555,14 @@ LEFT JOIN assets a ON a.id = sel.asset_id
 	var s service.Setting
 	var createdAt time.Time
 	var updatedAt time.Time
-	if err := r.pool.QueryRow(ctx, q, settingID, projectID, name, description, generationPrompt).Scan(
+	if err := r.pool.QueryRow(ctx, q, settingID, projectID, name, description, generationPrompt, generationPromptPolished).Scan(
 		&s.ID,
 		&s.Type,
 		&s.Name,
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,
@@ -1476,6 +1663,7 @@ RETURNING
   description,
   origin::text,
   generation_prompt,
+  generation_prompt_polished,
   preferred_model_id::text,
   created_at,
   updated_at
@@ -1489,6 +1677,7 @@ RETURNING
 		&s.Description,
 		&s.Origin,
 		&s.GenerationPrompt,
+		&s.GenerationPromptPolished,
 		&s.PreferredModelID,
 		&createdAt,
 		&updatedAt,

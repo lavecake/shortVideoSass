@@ -70,9 +70,10 @@ func TestGetShot_IncludesAdoptedVideo(t *testing.T) {
 					AdoptedVideoID: &adoptedID,
 					AdoptedVideo: &service.ShotVideo{
 						ID:        "v1",
-						AssetID:   "a1",
+						AssetID:   ptrString("a1"),
 						URL:       &adoptedURL,
 						JobID:     &adoptedJobID,
+						Status:    "succeeded",
 						CreatedAt: adoptedCreatedAt,
 					},
 					CreatedAt: ts1,
@@ -141,7 +142,7 @@ func TestGetShot_IncludesAdoptedVideo(t *testing.T) {
 	if env.Data.Shot.AdoptedVideo == nil {
 		t.Fatalf("adopted_video is nil, want object")
 	}
-	if env.Data.Shot.AdoptedVideo.ID != "v1" || env.Data.Shot.AdoptedVideo.AssetID != "a1" {
+	if env.Data.Shot.AdoptedVideo.ID != "v1" || env.Data.Shot.AdoptedVideo.AssetID == nil || *env.Data.Shot.AdoptedVideo.AssetID != "a1" {
 		t.Fatalf("unexpected adopted_video: %#v", env.Data.Shot.AdoptedVideo)
 	}
 	if env.Data.Shot.AdoptedVideo.URL == nil || *env.Data.Shot.AdoptedVideo.URL != adoptedURL {

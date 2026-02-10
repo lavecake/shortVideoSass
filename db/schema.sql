@@ -38,6 +38,14 @@ BEGIN
     CREATE TYPE image_source AS ENUM ('generated', 'uploaded', 'reference');
   END IF;
 
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_image_status') THEN
+    CREATE TYPE shot_image_status AS ENUM ('succeeded', 'failed');
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_video_status') THEN
+    CREATE TYPE shot_video_status AS ENUM ('succeeded', 'failed');
+  END IF;
+
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shot_status') THEN
     CREATE TYPE shot_status AS ENUM ('not_started', 'in_progress', 'done');
   END IF;
@@ -464,6 +472,10 @@ CREATE TABLE IF NOT EXISTS project_parse_jobs (
 CREATE INDEX IF NOT EXISTS project_parse_jobs_project_created_idx
   ON project_parse_jobs (project_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS project_parse_jobs_status_created_idx
+  ON project_parse_jobs (status, created_at ASC)
+  WHERE status = 'queued'::job_status;
+
 CREATE TABLE IF NOT EXISTS settings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -472,6 +484,7 @@ CREATE TABLE IF NOT EXISTS settings (
   description text,
   origin setting_origin NOT NULL DEFAULT 'manual',
   generation_prompt text,
+  generation_prompt_polished text,
   preferred_model_id uuid REFERENCES models(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -510,10 +523,12 @@ CREATE INDEX IF NOT EXISTS setting_generation_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS setting_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   setting_id uuid NOT NULL REFERENCES settings(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   source image_source NOT NULL,
   job_id uuid REFERENCES setting_generation_jobs(id) ON DELETE SET NULL,
   is_selected boolean NOT NULL DEFAULT false,
+  status shot_image_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -523,6 +538,22 @@ CREATE INDEX IF NOT EXISTS setting_images_setting_created_idx
 CREATE INDEX IF NOT EXISTS setting_images_selected_idx
   ON setting_images (setting_id)
   WHERE is_selected = true;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'setting_images_status_asset_chk'
+  ) THEN
+    ALTER TABLE setting_images
+      ADD CONSTRAINT setting_images_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_image_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_image_status AND asset_id IS NULL AND error_message IS NOT NULL AND is_selected = false)
+      );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS episodes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -546,7 +577,9 @@ CREATE TABLE IF NOT EXISTS shots (
   status shot_status NOT NULL DEFAULT 'not_started',
   duration numeric(4,2), -- Video duration in seconds, e.g. 5.50
   prompt_video text, -- AI prompt for video generation
+  prompt_video_polished text, -- Polished AI prompt for video generation
   prompt_first_frame text, -- AI prompt for first frame generation
+  prompt_first_frame_polished text, -- Polished AI prompt for first frame generation
   prompt_last_frame text, -- AI prompt for last frame generation
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -616,14 +649,32 @@ CREATE INDEX IF NOT EXISTS shot_image_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS shot_images (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   source image_source NOT NULL,
   job_id uuid REFERENCES shot_image_jobs(id) ON DELETE SET NULL,
+  status shot_image_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS shot_images_shot_created_idx
   ON shot_images (shot_id, created_at DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'shot_images_status_asset_chk'
+  ) THEN
+    ALTER TABLE shot_images
+      ADD CONSTRAINT shot_images_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_image_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_image_status AND asset_id IS NULL AND error_message IS NOT NULL)
+      );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS shot_video_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -652,13 +703,31 @@ CREATE INDEX IF NOT EXISTS shot_video_jobs_status_created_idx
 CREATE TABLE IF NOT EXISTS shot_videos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shot_id uuid NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+  asset_id uuid REFERENCES assets(id) ON DELETE RESTRICT,
   job_id uuid REFERENCES shot_video_jobs(id) ON DELETE SET NULL,
+  status shot_video_status NOT NULL DEFAULT 'succeeded',
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS shot_videos_shot_created_idx
   ON shot_videos (shot_id, created_at DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'shot_videos_status_asset_chk'
+  ) THEN
+    ALTER TABLE shot_videos
+      ADD CONSTRAINT shot_videos_status_asset_chk
+      CHECK (
+        (status = 'succeeded'::shot_video_status AND asset_id IS NOT NULL AND error_message IS NULL)
+        OR (status = 'failed'::shot_video_status AND asset_id IS NULL AND error_message IS NOT NULL)
+      );
+  END IF;
+END $$;
 
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS adopted_video_id uuid;
@@ -696,6 +765,7 @@ CREATE INDEX IF NOT EXISTS project_export_jobs_project_created_idx
   ON project_export_jobs (project_id, created_at DESC);
 
 ALTER TABLE settings
+  ADD COLUMN IF NOT EXISTS generation_prompt_polished text,
   ADD COLUMN IF NOT EXISTS search_tsv tsvector
   GENERATED ALWAYS AS (
     to_tsvector('simple', coalesce(name, '') || ' ' || coalesce(description, ''))
@@ -815,6 +885,7 @@ COMMENT ON COLUMN settings.name IS '设定名称。';
 COMMENT ON COLUMN settings.description IS '设定描述/备注（可选）。';
 COMMENT ON COLUMN settings.origin IS '设定来源（解析生成/手动）。';
 COMMENT ON COLUMN settings.generation_prompt IS '用于生成图片的提示词（可选）。';
+COMMENT ON COLUMN settings.generation_prompt_polished IS '提示词润色后的结果（可选）。';
 COMMENT ON COLUMN settings.preferred_model_id IS '偏好模型（可选，供默认选择）。';
 COMMENT ON COLUMN settings.created_at IS '创建时间。';
 COMMENT ON COLUMN settings.updated_at IS '更新时间（应用侧维护）。';
@@ -842,6 +913,8 @@ COMMENT ON COLUMN setting_images.asset_id IS '图片素材（assets）。';
 COMMENT ON COLUMN setting_images.source IS '图片来源（生成/上传/参考）。';
 COMMENT ON COLUMN setting_images.job_id IS '对应生成任务（source=generated 时通常有值）。';
 COMMENT ON COLUMN setting_images.is_selected IS '是否被“采用”为该设定的最终图片。';
+COMMENT ON COLUMN setting_images.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN setting_images.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN setting_images.created_at IS '创建时间。';
 
 COMMENT ON TABLE episodes IS '剧集表（解析结果/手动维护；一个项目可包含多个剧集）。';
@@ -900,6 +973,8 @@ COMMENT ON COLUMN shot_images.shot_id IS '所属镜头。';
 COMMENT ON COLUMN shot_images.asset_id IS '图片素材（assets）。';
 COMMENT ON COLUMN shot_images.source IS '图片来源（生成/上传/参考）。';
 COMMENT ON COLUMN shot_images.job_id IS '对应图片生成任务（可选）。';
+COMMENT ON COLUMN shot_images.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN shot_images.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN shot_images.created_at IS '创建时间。';
 
 COMMENT ON TABLE shot_video_jobs IS '镜头视频生成任务（记录生成模式、首尾帧选择、参数与状态）。';
@@ -923,6 +998,8 @@ COMMENT ON COLUMN shot_videos.id IS '记录ID（UUID）。';
 COMMENT ON COLUMN shot_videos.shot_id IS '所属镜头。';
 COMMENT ON COLUMN shot_videos.asset_id IS '视频素材（assets）。';
 COMMENT ON COLUMN shot_videos.job_id IS '对应视频生成任务（可选）。';
+COMMENT ON COLUMN shot_videos.status IS '记录状态（成功/失败）。';
+COMMENT ON COLUMN shot_videos.error_message IS '失败原因（status=failed 时必填）。';
 COMMENT ON COLUMN shot_videos.created_at IS '创建时间。';
 
 COMMENT ON TABLE project_export_jobs IS '项目素材包导出任务（将项目相关图片/视频按规范打包导出）。';
@@ -1018,27 +1095,27 @@ COMMENT ON COLUMN payment_refunds.created_at IS '创建时间。';
 COMMENT ON COLUMN payment_refunds.updated_at IS '更新时间。';
 COMMENT ON COLUMN payment_refunds.succeeded_at IS '退款成功时间（本系统记录，可选）。';
 
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'project_script_status') THEN
-    CREATE TYPE project_script_status AS ENUM ('not_parsed', 'parsed', 'failed');
-  END IF;
-END $$;
-
-COMMENT ON TYPE project_script_status IS '剧本解析状态：not_parsed未解析、parsed解析成功、failed解析失败。';
-
-ALTER TABLE projects
-  ADD COLUMN IF NOT EXISTS script_status project_script_status NOT NULL DEFAULT 'not_parsed';
-
-COMMENT ON COLUMN projects.script_status IS '剧本解析状态。:not_parsed, parsed, failed';
-
 ALTER TABLE shots
   ADD COLUMN IF NOT EXISTS duration numeric(4,2), -- duration in seconds, e.g. 5.50
   ADD COLUMN IF NOT EXISTS prompt_video text,
+  ADD COLUMN IF NOT EXISTS prompt_video_polished text,
   ADD COLUMN IF NOT EXISTS prompt_first_frame text,
+  ADD COLUMN IF NOT EXISTS prompt_first_frame_polished text,
   ADD COLUMN IF NOT EXISTS prompt_last_frame text;
 
 COMMENT ON COLUMN shots.duration IS 'Video duration in seconds';
 COMMENT ON COLUMN shots.prompt_video IS 'AI prompt for video generation';
+COMMENT ON COLUMN shots.prompt_video_polished IS 'AI prompt for video generation (polished)';
 COMMENT ON COLUMN shots.prompt_first_frame IS 'AI prompt for first frame generation';
+COMMENT ON COLUMN shots.prompt_first_frame_polished IS 'AI prompt for first frame generation (polished)';
 COMMENT ON COLUMN shots.prompt_last_frame IS 'AI prompt for last frame generation';
+
+ALTER TABLE project_parse_jobs
+  ADD COLUMN IF NOT EXISTS script_url text,
+  ADD COLUMN IF NOT EXISTS episode_id uuid,
+  ADD COLUMN IF NOT EXISTS style_code text,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+
+COMMENT ON COLUMN project_parse_jobs.script_url IS 'Script file URL';
+COMMENT ON COLUMN project_parse_jobs.episode_id IS 'Target Episode ID';
+COMMENT ON COLUMN project_parse_jobs.style_code IS 'Style code (e.g. anime)';

@@ -9,20 +9,22 @@ import (
 )
 
 type Shot struct {
-	ID               string
-	SortIndex        int32
-	ShotNo           *int32
-	Description      *string
-	Cover            *string
-	Status           string
-	Duration         *float64
-	PromptVideo      *string
-	PromptFirstFrame *string
-	PromptLastFrame  *string
-	ImageCount       int64
-	VideoCount       int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                       string
+	SortIndex                int32
+	ShotNo                   *int32
+	Description              *string
+	Cover                    *string
+	Status                   string
+	Duration                 *float64
+	PromptVideo              *string
+	PromptVideoPolished      *string
+	PromptFirstFrame         *string
+	PromptFirstFramePolished *string
+	PromptLastFrame          *string
+	ImageCount               int64
+	VideoCount               int64
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type ShotRepo interface {
@@ -33,6 +35,7 @@ type ShotRepo interface {
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
 	UpdateDescription(ctx context.Context, requesterUserID string, projectID string, shotID string, description *string) (Shot, bool, bool, error)
 	UpdateCover(ctx context.Context, requesterUserID string, projectID string, shotID string, cover *string) (Shot, bool, bool, error)
+	UpdatePolishedPrompts(ctx context.Context, requesterUserID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (Shot, bool, bool, error)
 	ListScenes(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
 	ListItems(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]Setting, bool, bool, error)
@@ -40,11 +43,12 @@ type ShotRepo interface {
 	ReplaceCharacters(ctx context.Context, requesterUserID string, projectID string, shotID string, characterSettingIDs []string) (projectOK bool, shotOK bool, err error)
 	ReplaceItems(ctx context.Context, requesterUserID string, projectID string, shotID string, itemSettingIDs []string) (projectOK bool, shotOK bool, err error)
 	Delete(ctx context.Context, requesterUserID string, projectID string, shotID string) (projectOK bool, shotOK bool, deleted bool, err error)
+	DeleteByEpisodeID(ctx context.Context, projectID string, episodeID string) error
 	InsertRelativeByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (Shot, bool, bool, error)
 	ListVideos(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotVideo, bool, bool, error)
 	CountVideos(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
-	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
-	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error)
+	ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string, limit *int32, offset *int32) ([]AdoptedShotVideo, bool, error)
+	CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string) (int64, bool, error)
 	ListImages(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32, offset *int32) ([]ShotImage, bool, bool, error)
 	CountImages(ctx context.Context, requesterUserID string, projectID string, shotID string) (int64, bool, bool, error)
 	AttachUploadedImageByURL(ctx context.Context, requesterUserID string, projectID string, shotID string, url string) (ShotImage, bool, bool, error)
@@ -56,9 +60,9 @@ type ShotRepo interface {
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
+	DeleteVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (projectOK bool, shotOK bool, videoOK bool, err error)
 	AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (ShotVideo, bool, bool, bool, error)
 	Create(ctx context.Context, episodeID string, sortIndex int32, shotNo *int32, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, error)
-	DeleteByEpisodeID(ctx context.Context, episodeID string) error
 }
 
 type ShotService struct {
@@ -77,28 +81,32 @@ type ShotDetail struct {
 }
 
 type ShotDetailShot struct {
-	ID               string
-	EpisodeID        string
-	SortIndex        int32
-	ShotNo           *int32
-	Description      *string
-	Cover            *string
-	Status           string
-	Duration         *float64
-	PromptVideo      *string
-	PromptFirstFrame *string
-	PromptLastFrame  *string
-	AdoptedVideoID   *string
-	AdoptedVideo     *ShotVideo
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                       string
+	EpisodeID                string
+	SortIndex                int32
+	ShotNo                   *int32
+	Description              *string
+	Cover                    *string
+	Status                   string
+	Duration                 *float64
+	PromptVideo              *string
+	PromptVideoPolished      *string
+	PromptFirstFrame         *string
+	PromptFirstFramePolished *string
+	PromptLastFrame          *string
+	AdoptedVideoID           *string
+	AdoptedVideo             *ShotVideo
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type ShotVideo struct {
 	ID        string
-	AssetID   string
+	AssetID   *string
 	URL       *string
 	JobID     *string
+	Status    string
+	Error     *string
 	CreatedAt time.Time
 }
 
@@ -117,10 +125,12 @@ type AdoptedShotVideo struct {
 
 type ShotImage struct {
 	ID        string
-	AssetID   string
+	AssetID   *string
 	URL       *string
 	Source    string
 	JobID     *string
+	Status    string
+	Error     *string
 	CreatedAt time.Time
 }
 
@@ -131,6 +141,7 @@ type ShotImageJob struct {
 	PromptOriginal string
 	PromptPolished *string
 	OutputCount    int32
+	ErrorMessage   *string
 	CreatedAt      time.Time
 }
 
@@ -142,6 +153,7 @@ type ShotVideoJob struct {
 	DurationSeconds   *int32
 	FirstFrameImageID *string
 	LastFrameImageID  *string
+	ErrorMessage      *string
 	CreatedAt         time.Time
 }
 
@@ -299,13 +311,25 @@ func (s *ShotService) CountImages(ctx context.Context, userID string, projectID 
 	return total, nil
 }
 
-func (s *ShotService) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string) (int64, error) {
+func (s *ShotService) CountAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string) (int64, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return 0, errors.New("project_id is required")
 	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return 0, errors.New("query must be <= 100 characters")
+			}
+			q = escapeLikePattern(q)
+			query = &q
+		}
+	}
 
-	total, ok, err := s.repo.CountAdoptedVideosByProject(ctx, userID, projectID)
+	total, ok, err := s.repo.CountAdoptedVideosByProject(ctx, userID, projectID, query)
 	if err != nil {
 		return 0, err
 	}
@@ -394,6 +418,58 @@ func (s *ShotService) UpdateCover(ctx context.Context, userID string, projectID 
 			out.Cover = nil
 		} else {
 			out.Cover = &c
+		}
+	}
+	return out, nil
+}
+
+func (s *ShotService) UpdatePolishedPrompts(ctx context.Context, userID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (Shot, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Shot{}, errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return Shot{}, errors.New("shot_id is required")
+	}
+	if promptVideoPolished == nil && promptFirstFramePolished == nil {
+		return Shot{}, errors.New("no fields to update")
+	}
+
+	if promptVideoPolished != nil {
+		p := strings.TrimSpace(*promptVideoPolished)
+		*promptVideoPolished = p
+	}
+	if promptFirstFramePolished != nil {
+		p := strings.TrimSpace(*promptFirstFramePolished)
+		*promptFirstFramePolished = p
+	}
+
+	out, projectOK, shotOK, err := s.repo.UpdatePolishedPrompts(ctx, userID, projectID, shotID, promptVideoPolished, promptFirstFramePolished)
+	if err != nil {
+		return Shot{}, err
+	}
+	if !projectOK {
+		return Shot{}, errors.New("project not found")
+	}
+	if !shotOK {
+		return Shot{}, errors.New("shot not found")
+	}
+
+	if out.PromptVideoPolished != nil {
+		p := strings.TrimSpace(*out.PromptVideoPolished)
+		if p == "" {
+			out.PromptVideoPolished = nil
+		} else {
+			out.PromptVideoPolished = &p
+		}
+	}
+	if out.PromptFirstFramePolished != nil {
+		p := strings.TrimSpace(*out.PromptFirstFramePolished)
+		if p == "" {
+			out.PromptFirstFramePolished = nil
+		} else {
+			out.PromptFirstFramePolished = &p
 		}
 	}
 	return out, nil
@@ -873,13 +949,36 @@ func (s *ShotService) ListActiveVideoJobsByShot(ctx context.Context, userID stri
 		return nil, errors.New("shot not found")
 	}
 
+	for i := range items {
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
+	}
+
 	return items, nil
 }
 
-func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
+func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]AdoptedShotVideo, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
+	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return nil, errors.New("query must be <= 100 characters")
+			}
+			q = escapeLikePattern(q)
+			query = &q
+		}
 	}
 	if limit != nil && *limit > 20 {
 		return nil, errors.New("limit must be <= 20")
@@ -891,7 +990,7 @@ func (s *ShotService) ListAdoptedVideosByProject(ctx context.Context, userID str
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, projectOK, err := s.repo.ListAdoptedVideosByProject(ctx, userID, projectID, limit, offset)
+	items, projectOK, err := s.repo.ListAdoptedVideosByProject(ctx, userID, projectID, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -1000,6 +1099,14 @@ func (s *ShotService) ListActiveImageJobsByShot(ctx context.Context, userID stri
 				items[i].PromptPolished = &p
 			}
 		}
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
 	}
 
 	return items, nil
@@ -1087,6 +1194,14 @@ func (s *ShotService) CreateImageJob(ctx context.Context, userID string, project
 			job.PromptPolished = nil
 		} else {
 			job.PromptPolished = &p
+		}
+	}
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
 		}
 	}
 	return job, nil
@@ -1235,6 +1350,14 @@ func (s *ShotService) GetVideoJob(ctx context.Context, userID string, projectID 
 	if !jobOK {
 		return ShotVideoJob{}, errors.New("shot video job not found")
 	}
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
+		}
+	}
 	return job, nil
 }
 
@@ -1264,6 +1387,36 @@ func (s *ShotService) DeleteImage(ctx context.Context, userID string, projectID 
 	}
 	if !imageOK {
 		return errors.New("shot image not found")
+	}
+	return nil
+}
+
+func (s *ShotService) DeleteVideo(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
+	shotID = strings.TrimSpace(shotID)
+	if shotID == "" {
+		return errors.New("shot_id is required")
+	}
+	shotVideoID = strings.TrimSpace(shotVideoID)
+	if shotVideoID == "" {
+		return errors.New("shot_video_id is required")
+	}
+
+	projectOK, shotOK, videoOK, err := s.repo.DeleteVideo(ctx, userID, projectID, shotID, shotVideoID)
+	if err != nil {
+		return err
+	}
+	if !projectOK {
+		return errors.New("project not found")
+	}
+	if !shotOK {
+		return errors.New("shot not found")
+	}
+	if !videoOK {
+		return errors.New("shot video not found")
 	}
 	return nil
 }

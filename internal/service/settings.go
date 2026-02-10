@@ -15,43 +15,48 @@ const (
 )
 
 type Setting struct {
-	ID                   string
-	Type                 string
-	Name                 string
-	Description          *string
-	Origin               string
-	GenerationPrompt     *string
-	PreferredModelID     *string
-	PreferredModel       *Model
-	SelectedImageID      *string
-	SelectedImageAssetID *string
-	SelectedImageURL     *string
-	Images               []SettingImage
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	ID                       string
+	Type                     string
+	Name                     string
+	Description              *string
+	Origin                   string
+	GenerationPrompt         *string
+	GenerationPromptPolished *string
+	PreferredModelID         *string
+	PreferredModel           *Model
+	SelectedImageID          *string
+	SelectedImageAssetID     *string
+	SelectedImageURL         *string
+	Images                   []SettingImage
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type SettingImage struct {
 	ID         string
-	AssetID    string
+	AssetID    *string
 	URL        *string
 	Source     string
 	IsSelected bool
+	Status     string
+	Error      *string
 	CreatedAt  time.Time
 }
 
 type SettingGenerationJob struct {
-	ID          string
-	SettingID   string
-	Status      string
-	ModelID     *string
-	Prompt      string
-	OutputCount int32
-	CreatedAt   time.Time
+	ID           string
+	SettingID    string
+	Status       string
+	ModelID      *string
+	Prompt       string
+	OutputCount  int32
+	ErrorMessage *string
+	CreatedAt    time.Time
 }
 
 type SettingRepo interface {
 	ListByProject(ctx context.Context, requesterUserID string, projectID string, settingType *string, name *string, includeImages bool, selectedImagesOnly bool, selectedSettingsOnly bool, limit *int32, offset *int32) ([]Setting, bool, error)
+	GetByID(ctx context.Context, requesterUserID string, projectID string, settingID string) (Setting, bool, bool, error)
 	Create(ctx context.Context, requesterUserID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, bool, error)
 	CreateGenerationJob(ctx context.Context, requesterUserID string, projectID string, settingID string, modelID string, prompt string, outputCount int32, params json.RawMessage) (SettingGenerationJob, bool, bool, error)
 	GetGenerationJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (SettingGenerationJob, bool, bool, error)
@@ -60,7 +65,7 @@ type SettingRepo interface {
 	ListImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool, limit *int32, offset *int32) ([]SettingImage, bool, bool, error)
 	CountImages(ctx context.Context, requesterUserID string, projectID string, settingID string, selected *bool) (int64, bool, bool, error)
 	AttachImage(ctx context.Context, requesterUserID string, projectID string, settingID string, assetIDOrURL string, source string, selected bool) (SettingImage, bool, bool, bool, error)
-	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, bool, bool, bool, error)
+	Update(ctx context.Context, requesterUserID string, projectID string, settingID string, name *string, description *string, generationPrompt *string, generationPromptPolished *string) (Setting, bool, bool, bool, error)
 	SelectImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (SettingImage, bool, bool, bool, error)
 	SelectImages(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageIDs []string) ([]SettingImage, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, settingID string, settingImageID string) (projectOK bool, settingOK bool, imageOK bool, err error)
@@ -148,6 +153,48 @@ func (s *SettingService) List(ctx context.Context, userID string, projectID stri
 	}
 
 	return items, nil
+}
+
+func (s *SettingService) Get(ctx context.Context, userID string, projectID string, settingID string) (Setting, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return Setting{}, errors.New("project_id is required")
+	}
+	settingID = strings.TrimSpace(settingID)
+	if settingID == "" {
+		return Setting{}, errors.New("setting_id is required")
+	}
+
+	item, projectOK, settingOK, err := s.repo.GetByID(ctx, userID, projectID, settingID)
+	if err != nil {
+		return Setting{}, err
+	}
+	if !projectOK {
+		return Setting{}, errors.New("project not found")
+	}
+	if !settingOK {
+		return Setting{}, errors.New("setting not found")
+	}
+
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Description != nil {
+		d := strings.TrimSpace(*item.Description)
+		if d == "" {
+			item.Description = nil
+		} else {
+			item.Description = &d
+		}
+	}
+	if item.GenerationPrompt != nil {
+		p := strings.TrimSpace(*item.GenerationPrompt)
+		if p == "" {
+			item.GenerationPrompt = nil
+		} else {
+			item.GenerationPrompt = &p
+		}
+	}
+
+	return item, nil
 }
 
 func (s *SettingService) Create(ctx context.Context, userID string, projectID string, settingType string, name string, description *string, generationPrompt *string, preferredModelID *string) (Setting, error) {
@@ -267,6 +314,14 @@ func (s *SettingService) CreateGenerationJob(ctx context.Context, userID string,
 	}
 
 	job.Prompt = strings.TrimSpace(job.Prompt)
+	if job.ErrorMessage != nil {
+		m := strings.TrimSpace(*job.ErrorMessage)
+		if m == "" {
+			job.ErrorMessage = nil
+		} else {
+			job.ErrorMessage = &m
+		}
+	}
 	return job, nil
 }
 
@@ -324,6 +379,14 @@ func (s *SettingService) ListActiveGenerationJobsBySetting(ctx context.Context, 
 
 	for i := range items {
 		items[i].Prompt = strings.TrimSpace(items[i].Prompt)
+		if items[i].ErrorMessage != nil {
+			m := strings.TrimSpace(*items[i].ErrorMessage)
+			if m == "" {
+				items[i].ErrorMessage = nil
+			} else {
+				items[i].ErrorMessage = &m
+			}
+		}
 	}
 	return items, nil
 }
@@ -450,7 +513,7 @@ func (s *SettingService) AttachUnselectedImage(ctx context.Context, userID strin
 	return img, nil
 }
 
-func (s *SettingService) Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string) (Setting, error) {
+func (s *SettingService) Update(ctx context.Context, userID string, projectID string, settingID string, name *string, description *string, generationPrompt *string, generationPromptPolished *string) (Setting, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return Setting{}, errors.New("project_id is required")
@@ -459,7 +522,7 @@ func (s *SettingService) Update(ctx context.Context, userID string, projectID st
 	if settingID == "" {
 		return Setting{}, errors.New("setting_id is required")
 	}
-	if name == nil && description == nil && generationPrompt == nil {
+	if name == nil && description == nil && generationPrompt == nil && generationPromptPolished == nil {
 		return Setting{}, errors.New("no fields to update")
 	}
 
@@ -481,8 +544,12 @@ func (s *SettingService) Update(ctx context.Context, userID string, projectID st
 		p := strings.TrimSpace(*generationPrompt)
 		*generationPrompt = p
 	}
+	if generationPromptPolished != nil {
+		p := strings.TrimSpace(*generationPromptPolished)
+		*generationPromptPolished = p
+	}
 
-	item, projectOK, settingOK, updated, err := s.repo.Update(ctx, userID, projectID, settingID, name, description, generationPrompt)
+	item, projectOK, settingOK, updated, err := s.repo.Update(ctx, userID, projectID, settingID, name, description, generationPrompt, generationPromptPolished)
 	if err != nil {
 		return Setting{}, err
 	}
@@ -508,6 +575,14 @@ func (s *SettingService) Update(ctx context.Context, userID string, projectID st
 			item.GenerationPrompt = nil
 		} else {
 			item.GenerationPrompt = &p
+		}
+	}
+	if item.GenerationPromptPolished != nil {
+		p := strings.TrimSpace(*item.GenerationPromptPolished)
+		if p == "" {
+			item.GenerationPromptPolished = nil
+		} else {
+			item.GenerationPromptPolished = &p
 		}
 	}
 

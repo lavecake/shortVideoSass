@@ -117,6 +117,43 @@ func (c *Client) ProcessScriptFromURL(ctx context.Context, fileURL string, genre
 	return &result, nil
 }
 
+// ProcessScriptAsync calls the async processing endpoint.
+func (c *Client) ProcessScriptAsync(ctx context.Context, req ProcessAsyncRequest) error {
+	apiURL := fmt.Sprintf("%s/api/v1/process/async", c.baseURL)
+	start := time.Now()
+
+	bodyBytes, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	if rid, ok := reqctx.RequestIDFromContext(ctx); ok {
+		httpReq.Header.Set("X-Request-ID", rid)
+	}
+
+	redacted := redactURL(req.Text)
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		slog.Error("ai service request failed", "op", "process_async", "file_url", redacted, "err", err, "took_ms", time.Since(start).Milliseconds())
+		return fmt.Errorf("do request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		slog.Warn("ai service unexpected status", "op", "process_async", "status", resp.StatusCode, "took_ms", time.Since(start).Milliseconds())
+		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	slog.Info("ai service async scheduled", "op", "process_async", "took_ms", time.Since(start).Milliseconds())
+	return nil
+}
+
 func redactURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

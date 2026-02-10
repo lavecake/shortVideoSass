@@ -41,6 +41,7 @@ func scanSettingWithSelectedImageAndModel(row settingWithModelRow) (service.Sett
 		&out.Description,
 		&out.Origin,
 		&out.GenerationPrompt,
+		&out.GenerationPromptPolished,
 		&out.PreferredModelID,
 		&out.CreatedAt,
 		&out.UpdatedAt,
@@ -102,6 +103,7 @@ func scanShotSettingWithSelectedImageAndModel(row settingWithModelRow) (shotID s
 		&out.Description,
 		&out.Origin,
 		&out.GenerationPrompt,
+		&out.GenerationPromptPolished,
 		&out.PreferredModelID,
 		&out.CreatedAt,
 		&out.UpdatedAt,
@@ -195,7 +197,9 @@ WHERE e.id = $1::uuid
 	    s.status::text AS status,
 	    s.duration,
 	    s.prompt_video,
+	    s.prompt_video_polished,
 	    s.prompt_first_frame,
+	    s.prompt_first_frame_polished,
 	    s.prompt_last_frame,
 	    s.created_at,
 	    s.updated_at
@@ -220,12 +224,14 @@ WHERE e.id = $1::uuid
 	  SELECT si.shot_id, COUNT(1)::bigint AS image_count
 	  FROM shot_images si
 	  JOIN paged_shots ps ON ps.id = si.shot_id
+	  WHERE si.status = 'succeeded'::shot_image_status
 	  GROUP BY si.shot_id
 	),
 	video_counts AS (
 	  SELECT sv.shot_id, COUNT(1)::bigint AS video_count
 	  FROM shot_videos sv
 	  JOIN paged_shots ps ON ps.id = sv.shot_id
+	  WHERE sv.status = 'succeeded'::shot_video_status
 	  GROUP BY sv.shot_id
 	)
 	SELECT
@@ -237,7 +243,9 @@ WHERE e.id = $1::uuid
 	  ps.status,
 	  ps.duration,
 	  ps.prompt_video,
+	  ps.prompt_video_polished,
 	  ps.prompt_first_frame,
+	  ps.prompt_first_frame_polished,
 	  ps.prompt_last_frame,
 	  COALESCE(ic.image_count, 0)::bigint AS image_count,
 	  COALESCE(vc.video_count, 0)::bigint AS video_count,
@@ -269,7 +277,9 @@ WHERE e.id = $1::uuid
 			&s.Status,
 			&s.Duration,
 			&s.PromptVideo,
+			&s.PromptVideoPolished,
 			&s.PromptFirstFrame,
+			&s.PromptFirstFramePolished,
 			&s.PromptLastFrame,
 			&s.ImageCount,
 			&s.VideoCount,
@@ -415,7 +425,7 @@ WHERE s.episode_id = $1::uuid
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
 VALUES ($1::uuid, $2::int, $3::int, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_video_polished, prompt_first_frame, prompt_first_frame_polished, prompt_last_frame, created_at, updated_at
 `
 	var out service.Shot
 	var createdAt, updatedAt time.Time
@@ -428,7 +438,9 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -680,7 +692,9 @@ WHERE p.id = $2
 	  s.status::text,
 	  s.duration,
 	  s.prompt_video,
+	  s.prompt_video_polished,
 	  s.prompt_first_frame,
+	  s.prompt_first_frame_polished,
 	  s.prompt_last_frame,
 	  s.adopted_video_id::text,
 	  av.id::text,
@@ -713,7 +727,9 @@ WHERE p.id = $2
 		&shot.Status,
 		&shot.Duration,
 		&shot.PromptVideo,
+		&shot.PromptVideoPolished,
 		&shot.PromptFirstFrame,
+		&shot.PromptFirstFramePolished,
 		&shot.PromptLastFrame,
 		&shot.AdoptedVideoID,
 		&adoptedVideoRowID,
@@ -733,9 +749,11 @@ WHERE p.id = $2
 	if adoptedVideoRowID != nil && adoptedVideoAssetID != nil && adoptedVideoCreatedAt != nil {
 		shot.AdoptedVideo = &service.ShotVideo{
 			ID:        *adoptedVideoRowID,
-			AssetID:   *adoptedVideoAssetID,
+			AssetID:   adoptedVideoAssetID,
 			URL:       adoptedVideoURL,
 			JobID:     adoptedVideoJobID,
+			Status:    "succeeded",
+			Error:     nil,
 			CreatedAt: *adoptedVideoCreatedAt,
 		}
 	}
@@ -755,6 +773,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -811,6 +830,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -867,6 +887,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -964,7 +985,9 @@ RETURNING
   s.status::text,
   s.duration,
   s.prompt_video,
+  s.prompt_video_polished,
   s.prompt_first_frame,
+  s.prompt_first_frame_polished,
   s.prompt_last_frame,
   s.created_at,
   s.updated_at
@@ -981,7 +1004,9 @@ RETURNING
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -1046,7 +1071,9 @@ RETURNING
   s.status::text,
   s.duration,
   s.prompt_video,
+  s.prompt_video_polished,
   s.prompt_first_frame,
+  s.prompt_first_frame_polished,
   s.prompt_last_frame,
   s.created_at,
   s.updated_at
@@ -1063,7 +1090,97 @@ RETURNING
 		&out.Status,
 		&out.Duration,
 		&out.PromptVideo,
+		&out.PromptVideoPolished,
 		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
+		&out.PromptLastFrame,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, true, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, true, false, errors.New("invalid shot_id")
+		}
+		return service.Shot{}, true, false, err
+	}
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+	return out, true, true, nil
+}
+
+func (r *ShotRepo) UpdatePolishedPrompts(ctx context.Context, requesterUserID string, projectID string, shotID string, promptVideoPolished *string, promptFirstFramePolished *string) (service.Shot, bool, bool, error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+        AND pm.role IN ('owner'::project_member_role, 'editor'::project_member_role)
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return service.Shot{}, false, false, nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return service.Shot{}, false, false, errors.New("invalid project_id")
+		}
+		return service.Shot{}, false, false, err
+	}
+
+	const q = `
+UPDATE shots s
+SET
+  prompt_video_polished = CASE WHEN $3::text IS NULL THEN s.prompt_video_polished ELSE NULLIF($3::text, '') END,
+  prompt_first_frame_polished = CASE WHEN $4::text IS NULL THEN s.prompt_first_frame_polished ELSE NULLIF($4::text, '') END,
+  updated_at = now()
+FROM episodes e
+WHERE s.id = $1::uuid
+  AND s.episode_id = e.id
+  AND e.project_id = $2::uuid
+RETURNING
+  s.id::text,
+  s.sort_index,
+  s.shot_no,
+  s.description,
+  s.cover,
+  s.status::text,
+  s.duration,
+  s.prompt_video,
+  s.prompt_video_polished,
+  s.prompt_first_frame,
+  s.prompt_first_frame_polished,
+  s.prompt_last_frame,
+  s.created_at,
+  s.updated_at
+`
+	var out service.Shot
+	var createdAt time.Time
+	var updatedAt time.Time
+	if err := r.pool.QueryRow(ctx, q, shotID, projectID, promptVideoPolished, promptFirstFramePolished).Scan(
+		&out.ID,
+		&out.SortIndex,
+		&out.ShotNo,
+		&out.Description,
+		&out.Cover,
+		&out.Status,
+		&out.Duration,
+		&out.PromptVideo,
+		&out.PromptVideoPolished,
+		&out.PromptFirstFrame,
+		&out.PromptFirstFramePolished,
 		&out.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -1129,6 +1246,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -1239,6 +1357,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -1348,6 +1467,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -1803,9 +1923,11 @@ SELECT
   sv.asset_id::text,
   a.url,
   sv.job_id::text,
+  sv.status::text,
+  sv.error_message,
   sv.created_at
 FROM shot_videos sv
-JOIN assets a ON a.id = sv.asset_id
+LEFT JOIN assets a ON a.id = sv.asset_id
 WHERE sv.shot_id = $1::uuid
 ORDER BY sv.created_at DESC, sv.id ASC
 `)
@@ -1829,16 +1951,20 @@ ORDER BY sv.created_at DESC, sv.id ASC
 	out := make([]service.ShotVideo, 0)
 	for rows.Next() {
 		var v service.ShotVideo
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&v.ID,
-			&v.AssetID,
+			&assetID,
 			&v.URL,
 			&v.JobID,
+			&v.Status,
+			&v.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		v.AssetID = assetID
 		v.CreatedAt = createdAt
 		out = append(out, v)
 	}
@@ -1898,7 +2024,7 @@ WHERE sv.shot_id = $1::uuid
 	return total, true, true, nil
 }
 
-func (r *ShotRepo) ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, bool, error) {
+func (r *ShotRepo) ListAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -1935,16 +2061,56 @@ SELECT
   sv.asset_id::text,
   a.url,
   sv.job_id::text,
+  sv.status::text,
+  sv.error_message,
   sv.created_at
 FROM shots s
 JOIN episodes e ON e.id = s.episode_id
 JOIN shot_videos sv ON sv.id = s.adopted_video_id
-JOIN assets a ON a.id = sv.asset_id
+LEFT JOIN assets a ON a.id = sv.asset_id
 WHERE e.project_id = $1::uuid
-ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 `)
 
 	args := []any{projectID}
+	if query != nil {
+		args = append(args, *query)
+		sb.WriteString(fmt.Sprintf(`
+  AND (
+    s.description ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM shot_scenes ss
+      JOIN settings st ON st.id = ss.setting_id
+      WHERE ss.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM shot_characters sc
+      JOIN settings st ON st.id = sc.setting_id
+      WHERE sc.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM shot_items si
+      JOIN settings st ON st.id = si.setting_id
+      WHERE si.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+  )
+`, len(args), len(args), len(args), len(args)))
+	}
+
+	sb.WriteString(`
+ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
+`)
 	if limit != nil {
 		args = append(args, *limit)
 		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
@@ -1964,6 +2130,7 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 	for rows.Next() {
 		var item service.AdoptedShotVideo
 		var v service.ShotVideo
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&item.EpisodeID,
@@ -1973,13 +2140,16 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 			&item.ShotNo,
 			&item.ShotDescription,
 			&v.ID,
-			&v.AssetID,
+			&assetID,
 			&v.URL,
 			&v.JobID,
+			&v.Status,
+			&v.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, err
 		}
+		v.AssetID = assetID
 		v.CreatedAt = createdAt
 		item.Video = v
 		out = append(out, item)
@@ -2019,7 +2189,7 @@ ORDER BY e.episode_no ASC, s.sort_index ASC, sv.id ASC
 	return out, true, nil
 }
 
-func (r *ShotRepo) CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string) (int64, bool, error) {
+func (r *ShotRepo) CountAdoptedVideosByProject(ctx context.Context, requesterUserID string, projectID string, query *string) (int64, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -2043,15 +2213,54 @@ WHERE p.id = $2
 		return 0, false, err
 	}
 
-	const q = `
+	var sb strings.Builder
+	sb.WriteString(`
 SELECT COUNT(1)
 FROM shots s
 JOIN episodes e ON e.id = s.episode_id
 WHERE e.project_id = $1::uuid
   AND s.adopted_video_id IS NOT NULL
-`
+`)
+
+	args := []any{projectID}
+	if query != nil {
+		args = append(args, *query)
+		sb.WriteString(fmt.Sprintf(`
+  AND (
+    s.description ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM shot_scenes ss
+      JOIN settings st ON st.id = ss.setting_id
+      WHERE ss.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM shot_characters sc
+      JOIN settings st ON st.id = sc.setting_id
+      WHERE sc.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM shot_items si
+      JOIN settings st ON st.id = si.setting_id
+      WHERE si.shot_id = s.id
+        AND st.deleted_at IS NULL
+        AND st.project_id = $1::uuid
+        AND st.name ILIKE '%%' || $%d || '%%' ESCAPE '\\'
+    )
+  )
+`, len(args), len(args), len(args), len(args)))
+	}
+
 	var total int64
-	if err := r.pool.QueryRow(ctx, q, projectID).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, sb.String(), args...).Scan(&total); err != nil {
 		return 0, true, err
 	}
 	return total, true, nil
@@ -2075,6 +2284,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2145,6 +2355,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2215,6 +2426,7 @@ SELECT
   s.description,
   s.origin::text,
   s.generation_prompt,
+  s.generation_prompt_polished,
   s.preferred_model_id::text,
   s.created_at,
   s.updated_at,
@@ -2313,9 +2525,11 @@ SELECT
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
 ORDER BY si.created_at DESC, si.id ASC
 `)
@@ -2339,17 +2553,21 @@ ORDER BY si.created_at DESC, si.id ASC
 	out := make([]service.ShotImage, 0)
 	for rows.Next() {
 		var img service.ShotImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.JobID,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -2504,27 +2722,35 @@ WHERE s.id = $1::uuid
 	const qExisting = `
 SELECT
   si.id::text,
+  si.asset_id::text,
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
   AND si.asset_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 ORDER BY si.created_at DESC
 LIMIT 1
 `
 	var img service.ShotImage
+	var existingAssetID *string
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, qExisting, shotID, assetID).Scan(
 		&img.ID,
+		&existingAssetID,
 		&img.URL,
 		&img.Source,
 		&img.JobID,
+		&img.Status,
+		&img.Error,
 		&createdAt,
 	); err == nil {
-		img.AssetID = assetID
+		img.AssetID = existingAssetID
 		img.CreatedAt = createdAt
 		if err := tx.Commit(ctx); err != nil {
 			return service.ShotImage{}, true, true, err
@@ -2542,8 +2768,9 @@ RETURNING id::text, created_at
 	if err := tx.QueryRow(ctx, qInsert, shotID, assetID).Scan(&img.ID, &createdAt); err != nil {
 		return service.ShotImage{}, true, true, err
 	}
-	img.AssetID = assetID
+	img.AssetID = &assetID
 	img.Source = "uploaded"
+	img.Status = "succeeded"
 	img.CreatedAt = createdAt
 
 	const qURL = `
@@ -2608,6 +2835,7 @@ SELECT
   j.prompt_original,
   j.prompt_polished,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM shot_image_jobs j
 WHERE j.shot_id = $1::uuid
@@ -2638,6 +2866,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.PromptOriginal,
 			&job.PromptPolished,
 			&job.OutputCount,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
@@ -2700,6 +2929,7 @@ SELECT
   j.duration_seconds,
   j.first_frame_image_id::text,
   j.last_frame_image_id::text,
+  j.error_message,
   j.created_at
 FROM shot_video_jobs j
 WHERE j.shot_id = $1::uuid
@@ -2731,6 +2961,7 @@ ORDER BY j.created_at DESC, j.id ASC
 			&job.DurationSeconds,
 			&job.FirstFrameImageID,
 			&job.LastFrameImageID,
+			&job.ErrorMessage,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
@@ -2798,9 +3029,11 @@ SELECT
   a.url,
   si.source::text,
   si.job_id::text,
+  si.status::text,
+  si.error_message,
   si.created_at
 FROM shot_images si
-JOIN assets a ON a.id = si.asset_id
+LEFT JOIN assets a ON a.id = si.asset_id
 WHERE si.shot_id = $1::uuid
   AND si.job_id = $2::uuid
 ORDER BY si.created_at ASC, si.id ASC
@@ -2818,17 +3051,21 @@ ORDER BY si.created_at ASC, si.id ASC
 	out := make([]service.ShotImage, 0)
 	for rows.Next() {
 		var img service.ShotImage
+		var assetID *string
 		var createdAt time.Time
 		if err := rows.Scan(
 			&img.ID,
-			&img.AssetID,
+			&assetID,
 			&img.URL,
 			&img.Source,
 			&img.JobID,
+			&img.Status,
+			&img.Error,
 			&createdAt,
 		); err != nil {
 			return nil, true, true, err
 		}
+		img.AssetID = assetID
 		img.CreatedAt = createdAt
 		out = append(out, img)
 	}
@@ -3191,6 +3428,60 @@ RETURNING 1
 	return true, true, true, nil
 }
 
+func (r *ShotRepo) DeleteVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string) (projectOK bool, shotOK bool, videoOK bool, err error) {
+	const qProjectOK = `
+SELECT 1
+FROM projects p
+WHERE p.id = $2
+  AND p.deleted_at IS NULL
+  AND (
+    p.owner_user_id = $1::uuid
+    OR EXISTS (
+      SELECT 1
+      FROM project_members pm
+      WHERE pm.project_id = p.id
+        AND pm.user_id = $1::uuid
+    )
+  )
+`
+	var ok int
+	if err := r.pool.QueryRow(ctx, qProjectOK, requesterUserID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, false, nil
+		}
+		return false, false, false, err
+	}
+
+	const qShotOK = `
+SELECT 1
+FROM shots s
+JOIN episodes e ON e.id = s.episode_id
+WHERE s.id = $1::uuid
+  AND e.project_id = $2::uuid
+`
+	if err := r.pool.QueryRow(ctx, qShotOK, shotID, projectID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, false, false, nil
+		}
+		return true, false, false, err
+	}
+
+	const qDelete = `
+DELETE FROM shot_videos
+WHERE id = $1::uuid
+  AND shot_id = $2::uuid
+RETURNING 1
+`
+	if err := r.pool.QueryRow(ctx, qDelete, shotVideoID, shotID).Scan(&ok); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, true, false, nil
+		}
+		return true, true, false, err
+	}
+
+	return true, true, true, nil
+}
+
 func (r *ShotRepo) AdoptVideo(ctx context.Context, requesterUserID string, projectID string, shotID string, shotVideoID string, cover *string) (service.ShotVideo, bool, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
@@ -3243,24 +3534,30 @@ WHERE s.id = $1::uuid
 	  sv.asset_id::text,
 	  a.url,
 	  sv.job_id::text,
+	  sv.status::text,
+	  sv.error_message,
 	  sv.created_at,
 	  a.duration_ms,
 	  j.duration_seconds
 	FROM shot_videos sv
-	JOIN assets a ON a.id = sv.asset_id
+	LEFT JOIN assets a ON a.id = sv.asset_id
 	LEFT JOIN shot_video_jobs j ON j.id = sv.job_id
 	WHERE sv.id = $1::uuid
 	  AND sv.shot_id = $2::uuid
+	  AND sv.status = 'succeeded'::shot_video_status
 	`
 	var video service.ShotVideo
+	var assetID *string
 	var createdAt time.Time
 	var assetDurationMS *int32
 	var jobDurationSeconds *int32
 	if err := tx.QueryRow(ctx, qVideo, shotVideoID, shotID).Scan(
 		&video.ID,
-		&video.AssetID,
+		&assetID,
 		&video.URL,
 		&video.JobID,
+		&video.Status,
+		&video.Error,
 		&createdAt,
 		&assetDurationMS,
 		&jobDurationSeconds,
@@ -3270,7 +3567,9 @@ WHERE s.id = $1::uuid
 		}
 		return service.ShotVideo{}, true, true, false, err
 	}
+	video.AssetID = assetID
 	video.CreatedAt = createdAt
+	// status is already filtered to succeeded in the query.
 
 	const qUpdate = `
 	UPDATE shots
@@ -3491,6 +3790,7 @@ SELECT 1
 FROM shot_images si
 WHERE si.id = $1::uuid
   AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 `
 		if err := tx.QueryRow(ctx, qFirstOK, *firstFrameImageID, shotID).Scan(&ok); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -3507,6 +3807,7 @@ SELECT 1
 FROM shot_images si
 WHERE si.id = $1::uuid
   AND si.shot_id = $2::uuid
+  AND si.status = 'succeeded'::shot_image_status
 `
 		if err := tx.QueryRow(ctx, qLastOK, *lastFrameImageID, shotID).Scan(&ok); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -3623,6 +3924,7 @@ SELECT
   j.prompt_original,
   j.prompt_polished,
   j.output_count,
+  j.error_message,
   j.created_at
 FROM shot_image_jobs j
 WHERE j.id = $1::uuid
@@ -3637,6 +3939,7 @@ WHERE j.id = $1::uuid
 		&job.PromptOriginal,
 		&job.PromptPolished,
 		&job.OutputCount,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3708,6 +4011,7 @@ SELECT
   j.duration_seconds,
   j.first_frame_image_id::text,
   j.last_frame_image_id::text,
+  j.error_message,
   j.created_at
 FROM shot_video_jobs j
 WHERE j.id = $1::uuid
@@ -3723,6 +4027,7 @@ WHERE j.id = $1::uuid
 		&job.DurationSeconds,
 		&job.FirstFrameImageID,
 		&job.LastFrameImageID,
+		&job.ErrorMessage,
 		&createdAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3743,7 +4048,7 @@ func (r *ShotRepo) Create(ctx context.Context, episodeID string, sortIndex int32
 	const qInsert = `
 INSERT INTO shots (episode_id, sort_index, shot_no, description, duration, prompt_video, prompt_first_frame, prompt_last_frame)
 VALUES ($1::uuid, $2, $3, nullif($4::text, ''), $5::numeric, nullif($6::text, ''), nullif($7::text, ''), nullif($8::text, ''))
-RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_first_frame, prompt_last_frame, created_at, updated_at
+RETURNING id::text, sort_index, shot_no, description, cover, status, duration, prompt_video, prompt_video_polished, prompt_first_frame, prompt_first_frame_polished, prompt_last_frame, created_at, updated_at
 `
 	var s service.Shot
 	var createdAt, updatedAt time.Time
@@ -3756,7 +4061,9 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 		&s.Status,
 		&s.Duration,
 		&s.PromptVideo,
+		&s.PromptVideoPolished,
 		&s.PromptFirstFrame,
+		&s.PromptFirstFramePolished,
 		&s.PromptLastFrame,
 		&createdAt,
 		&updatedAt,
@@ -3768,11 +4075,17 @@ RETURNING id::text, sort_index, shot_no, description, cover, status, duration, p
 	return s, nil
 }
 
-func (r *ShotRepo) DeleteByEpisodeID(ctx context.Context, episodeID string) error {
+func (r *ShotRepo) DeleteByEpisodeID(ctx context.Context, projectID string, episodeID string) error {
 	const qDelete = `
 DELETE FROM shots
-WHERE episode_id = $1::uuid
+USING episodes e
+WHERE shots.episode_id = e.id
+  AND e.project_id = $1::uuid
+  AND shots.episode_id = $2::uuid
 `
-	_, err := r.pool.Exec(ctx, qDelete, episodeID)
-	return err
+	_, err := r.pool.Exec(ctx, qDelete, projectID, episodeID)
+	if err != nil {
+		return fmt.Errorf("delete shots by episode: %w", err)
+	}
+	return nil
 }

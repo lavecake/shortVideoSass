@@ -3,7 +3,6 @@ package service
 import (
 	"inspoflow/internal/auth"
 	"inspoflow/internal/config"
-	"inspoflow/internal/pkg/ai"
 )
 
 type Services struct {
@@ -17,7 +16,6 @@ type Services struct {
 	Credits   *CreditPackageService
 	Payments  *PaymentsService
 	Polishing *PolishingService
-	AI        *ai.Client
 }
 
 type Repos struct {
@@ -33,12 +31,10 @@ type Repos struct {
 }
 
 func New(repos Repos, jwtSigner *auth.JWTSigner, cfg config.Config) *Services {
-	aiClient := ai.NewClient(cfg.AIService.URL)
-
 	return &Services{
 		Auth:     NewAuthService(repos.Users, repos.SMSCodes, jwtSigner),
 		Users:    NewUserService(repos.Users),
-		Projects: NewProjectService(repos.Projects, repos.Settings, repos.Episodes, repos.Shots, aiClient),
+		Projects: NewProjectService(repos.Projects, repos.Settings, repos.Episodes, repos.Shots),
 		Episodes: NewEpisodeService(repos.Episodes),
 		Shots:    NewShotService(repos.Shots),
 		Settings: NewSettingService(repos.Settings),
@@ -56,6 +52,5 @@ func New(repos Repos, jwtSigner *auth.JWTSigner, cfg config.Config) *Services {
 			ReconcileLimit:    cfg.Alipay.ReconcileLimit,
 		}),
 		Polishing: NewPolishingService(cfg.AIGC.APIKey, cfg.AIGC.BaseURL, cfg.AIGC.Model),
-		AI:        aiClient,
 	}
 }
