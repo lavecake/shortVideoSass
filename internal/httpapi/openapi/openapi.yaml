@@ -1381,6 +1381,13 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          description: Search shots by description or linked settings (character/scene/item).
+          schema:
+            type: string
+            maxLength: 100
         - name: limit
           in: query
           required: false

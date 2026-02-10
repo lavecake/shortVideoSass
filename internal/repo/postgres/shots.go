@@ -148,7 +148,7 @@ func scanShotSettingWithSelectedImageAndModel(row settingWithModelRow) (shotID s
 	return shotID, out, nil
 }
 
-func (r *ShotRepo) ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, bool, bool, error) {
+func (r *ShotRepo) ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -205,10 +205,45 @@ WHERE e.id = $1::uuid
 	    s.updated_at
 	  FROM shots s
 	  WHERE s.episode_id = $1::uuid
-	  ORDER BY s.sort_index ASC, s.created_at ASC
 	`)
 
 	args := []any{episodeID}
+	if query != nil {
+		args = append(args, *query)
+		sb.WriteString(fmt.Sprintf(`
+	  AND (
+	    (s.description IS NOT NULL AND s.description ILIKE '%%' || $%d || '%%')
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_characters sc
+	      JOIN settings st ON st.id = sc.setting_id
+	      WHERE sc.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_scenes ss
+	      JOIN settings st ON st.id = ss.setting_id
+	      WHERE ss.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_items si
+	      JOIN settings st ON st.id = si.setting_id
+	      WHERE si.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	  )
+	`, len(args), len(args), len(args), len(args)))
+	}
+
+	sb.WriteString(`
+	  ORDER BY s.sort_index ASC, s.created_at ASC
+	`)
 	if limit != nil {
 		args = append(args, *limit)
 		sb.WriteString(fmt.Sprintf(" LIMIT $%d", len(args)))
@@ -296,7 +331,7 @@ WHERE e.id = $1::uuid
 	return out, true, true, rows.Err()
 }
 
-func (r *ShotRepo) CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string) (int64, bool, bool, error) {
+func (r *ShotRepo) CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string) (int64, bool, bool, error) {
 	const qProjectOK = `
 SELECT 1
 FROM projects p
@@ -333,13 +368,48 @@ WHERE e.id = $1::uuid
 		return 0, true, false, err
 	}
 
-	const q = `
+	var sb strings.Builder
+	sb.WriteString(`
 SELECT COUNT(1)
 FROM shots s
 WHERE s.episode_id = $1::uuid
-`
+	`)
+
+	args := []any{episodeID}
+	if query != nil {
+		args = append(args, *query)
+		sb.WriteString(fmt.Sprintf(`
+	  AND (
+	    (s.description IS NOT NULL AND s.description ILIKE '%%' || $%d || '%%')
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_characters sc
+	      JOIN settings st ON st.id = sc.setting_id
+	      WHERE sc.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_scenes ss
+	      JOIN settings st ON st.id = ss.setting_id
+	      WHERE ss.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	    OR EXISTS (
+	      SELECT 1
+	      FROM shot_items si
+	      JOIN settings st ON st.id = si.setting_id
+	      WHERE si.shot_id = s.id
+	        AND st.deleted_at IS NULL
+	        AND st.name ILIKE '%%' || $%d || '%%'
+	    )
+	  )
+	`, len(args), len(args), len(args), len(args)))
+	}
 	var total int64
-	if err := r.pool.QueryRow(ctx, q, episodeID).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, sb.String(), args...).Scan(&total); err != nil {
 		return 0, true, true, err
 	}
 	return total, true, true, nil

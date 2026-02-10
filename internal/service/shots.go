@@ -28,8 +28,8 @@ type Shot struct {
 }
 
 type ShotRepo interface {
-	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
-	CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string) (int64, bool, bool, error)
+	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
+	CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string) (int64, bool, bool, error)
 	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, bool, bool, error)
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
@@ -157,7 +157,7 @@ type ShotVideoJob struct {
 	CreatedAt         time.Time
 }
 
-func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, error) {
+func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]Shot, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
@@ -165,6 +165,17 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	episodeID = strings.TrimSpace(episodeID)
 	if episodeID == "" {
 		return nil, errors.New("episode_id is required")
+	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return nil, errors.New("query must be <= 100 characters")
+			}
+			query = &q
+		}
 	}
 	if limit != nil && *limit > 20 {
 		return nil, errors.New("limit must be <= 20")
@@ -176,7 +187,7 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, projectOK, episodeOK, err := s.repo.ListByEpisode(ctx, userID, projectID, episodeID, limit, offset)
+	items, projectOK, episodeOK, err := s.repo.ListByEpisode(ctx, userID, projectID, episodeID, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +212,7 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	return items, nil
 }
 
-func (s *ShotService) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+func (s *ShotService) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return 0, errors.New("project_id is required")
@@ -210,8 +221,19 @@ func (s *ShotService) CountByEpisode(ctx context.Context, userID string, project
 	if episodeID == "" {
 		return 0, errors.New("episode_id is required")
 	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return 0, errors.New("query must be <= 100 characters")
+			}
+			query = &q
+		}
+	}
 
-	total, projectOK, episodeOK, err := s.repo.CountByEpisode(ctx, userID, projectID, episodeID)
+	total, projectOK, episodeOK, err := s.repo.CountByEpisode(ctx, userID, projectID, episodeID, query)
 	if err != nil {
 		return 0, err
 	}

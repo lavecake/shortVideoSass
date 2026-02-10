@@ -19,7 +19,7 @@ func TestListByEpisode_IncludesImageAndVideoCounts(t *testing.T) {
 	calledList := false
 	calledCount := false
 	svc := &shotServiceStub{
-		listByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
+		listByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, error) {
 			calledList = true
 			if userID != "u1" {
 				t.Fatalf("userID=%q, want %q", userID, "u1")
@@ -29,6 +29,9 @@ func TestListByEpisode_IncludesImageAndVideoCounts(t *testing.T) {
 			}
 			if episodeID != "e1" {
 				t.Fatalf("episodeID=%q, want %q", episodeID, "e1")
+			}
+			if query != nil {
+				t.Fatalf("query=%v, want nil", *query)
 			}
 			if limit == nil || *limit != 20 {
 				t.Fatalf("limit=%v, want %d", limit, 20)
@@ -58,8 +61,11 @@ func TestListByEpisode_IncludesImageAndVideoCounts(t *testing.T) {
 				},
 			}, nil
 		},
-		countByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+		countByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error) {
 			calledCount = true
+			if query != nil {
+				t.Fatalf("query=%v, want nil", *query)
+			}
 			return 2, nil
 		},
 	}
@@ -109,5 +115,56 @@ func TestListByEpisode_IncludesImageAndVideoCounts(t *testing.T) {
 	}
 	if env.Data.Items[1].VideoCount == nil || *env.Data.Items[1].VideoCount != 2 {
 		t.Fatalf("items[1].video_count=%v, want %d", env.Data.Items[1].VideoCount, 2)
+	}
+}
+
+func TestListByEpisode_QueryParam(t *testing.T) {
+	now := time.Unix(1738540800, 0).UTC()
+
+	calledList := false
+	calledCount := false
+	svc := &shotServiceStub{
+		listByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, error) {
+			calledList = true
+			if query == nil || *query != "Alice" {
+				t.Fatalf("query=%v, want %q", query, "Alice")
+			}
+			return []service.Shot{{
+				ID:         "s1",
+				SortIndex:  1,
+				Status:     "not_started",
+				ImageCount: 0,
+				VideoCount: 0,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}}, nil
+		},
+		countByEpisodeFn: func(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error) {
+			calledCount = true
+			if query == nil || *query != "Alice" {
+				t.Fatalf("query=%v, want %q", query, "Alice")
+			}
+			return 1, nil
+		},
+	}
+
+	h := NewShotHandler(svc, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/episodes/e1/shots?limit=20&offset=0&q=Alice", nil)
+	req.SetPathValue("projectId", "p1")
+	req.SetPathValue("episodeId", "e1")
+	req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+	rr := httptest.NewRecorder()
+	h.ListByEpisode(rr, req)
+
+	if !calledList {
+		t.Fatalf("service ListByEpisode not called")
+	}
+	if !calledCount {
+		t.Fatalf("service CountByEpisode not called")
+	}
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
 	}
 }

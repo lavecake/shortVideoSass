@@ -684,8 +684,9 @@ FOR UPDATE
 		return service.ParseJob{}, &service.InsufficientCreditsError{Need: creditsCost, Balance: balance}
 	}
 
-	idempotencyKey := fmt.Sprintf("spend:parse_job:%s", j.ID)
-	memo := fmt.Sprintf("Parse script: %d credits", creditsCost)
+	spendTypeCode := service.CreditLedgerSpendTypeParseJob
+	idempotencyKey := fmt.Sprintf("spend:%s:%s", spendTypeCode, j.ID)
+	memo := service.CreditLedgerMemoParseJobSpend(creditsCost)
 	meta, _ := json.Marshal(map[string]any{
 		"project_id":   projectID,
 		"parse_job_id": j.ID,
@@ -693,7 +694,6 @@ FOR UPDATE
 		"style_code":   styleCode,
 	})
 
-	const spendTypeCode = "parse_job"
 	const qSpend = `
 WITH ins AS (
   INSERT INTO credit_ledger (user_id, kind, spend_type_code, delta_credits, idempotency_key, memo, metadata)
