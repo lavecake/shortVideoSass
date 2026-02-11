@@ -9,6 +9,18 @@ services:
     environment:
       HTTP_ADDR: ":5001"
       DATABASE_URL: ${DATABASE_URL}
+      # Credits charged per parse job (script parsing enqueue).
+      # 0 means no charge.
+      PARSE_JOB_CREDITS_COST: ${PARSE_JOB_CREDITS_COST:-0}
+      # Credits charged per setting generation job enqueue.
+      # 0 means no charge.
+      SETTING_GENERATION_JOB_CREDITS_COST: ${SETTING_GENERATION_JOB_CREDITS_COST:-0}
+      # Credits charged per shot image generation job enqueue.
+      # 0 means no charge.
+      SHOT_IMAGE_JOB_CREDITS_COST: ${SHOT_IMAGE_JOB_CREDITS_COST:-0}
+      # Credits charged per shot video generation job enqueue.
+      # 0 means no charge.
+      SHOT_VIDEO_JOB_CREDITS_COST: ${SHOT_VIDEO_JOB_CREDITS_COST:-0}
       JWT_SECRET: ${JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-inspoflow}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-604800}

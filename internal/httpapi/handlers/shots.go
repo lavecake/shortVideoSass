@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,8 +15,8 @@ import (
 )
 
 type ShotService interface {
-	ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
-	CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
+	ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, error)
+	CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error)
 	CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error)
 	InsertRelativeByEpisode(ctx context.Context, userID string, projectID string, episodeID string, anchorShotID string, position string, description *string) (service.Shot, error)
 	ReorderByEpisode(ctx context.Context, userID string, projectID string, episodeID string, shotIDs []string) error
@@ -136,6 +137,11 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var query *string
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		query = &q
+	}
+
 	// Enforce pagination for this endpoint.
 	if limit == nil {
 		defaultLimit := int32(20)
@@ -146,24 +152,34 @@ func (h *ShotHandler) ListByEpisode(w http.ResponseWriter, r *http.Request) {
 		offset = &defaultOffset
 	}
 
-	items, err := h.svc.ListByEpisode(r.Context(), userID, projectID, episodeID, limit, offset)
+	items, err := h.svc.ListByEpisode(r.Context(), userID, projectID, episodeID, query, limit, offset)
 	if err != nil {
-		if err.Error() == "project not found" || err.Error() == "episode not found" {
+		switch err.Error() {
+		case "project not found", "episode not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
+		case "project_id is required", "episode_id is required", "query must be <= 100 characters":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
 		}
-		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
-		return
 	}
 
-	total, err := h.svc.CountByEpisode(r.Context(), userID, projectID, episodeID)
+	total, err := h.svc.CountByEpisode(r.Context(), userID, projectID, episodeID, query)
 	if err != nil {
-		if err.Error() == "project not found" || err.Error() == "episode not found" {
+		switch err.Error() {
+		case "project not found", "episode not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
 			return
+		case "project_id is required", "episode_id is required", "query must be <= 100 characters":
+			response.Err(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		default:
+			response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
+			return
 		}
-		response.Err(w, http.StatusInternalServerError, "internal_error", "internal error")
-		return
 	}
 
 	out := make([]ShotDTO, 0, len(items))
@@ -1431,6 +1447,12 @@ func (h *ShotHandler) CreateImageJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := h.svc.CreateImageJob(r.Context(), userID, projectID, shotID, modelID, promptOriginal, req.PromptPolished, req.OutputCount, params)
 	if err != nil {
+		var icErr *service.InsufficientCreditsError
+		if errors.As(err, &icErr) {
+			response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+			return
+		}
+
 		switch err.Error() {
 		case "project not found", "shot not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
@@ -1853,6 +1875,10 @@ func (h *ShotHandler) DeleteVideo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.svc.DeleteVideo(r.Context(), userID, projectID, shotID, shotVideoID); err != nil {
+		if errors.Is(err, service.ErrDeleteAdoptedShotVideoNotAllowed) {
+			response.Err(w, http.StatusForbidden, "not_allowed", err.Error())
+			return
+		}
 		switch err.Error() {
 		case "project not found", "shot not found", "shot video not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())
@@ -1937,6 +1963,12 @@ func (h *ShotHandler) CreateVideoJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := h.svc.CreateVideoJob(r.Context(), userID, projectID, shotID, req.Mode, modelID, req.DurationSeconds, firstFrameImageID, lastFrameImageID, params)
 	if err != nil {
+		var icErr *service.InsufficientCreditsError
+		if errors.As(err, &icErr) {
+			response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+			return
+		}
+
 		switch err.Error() {
 		case "project not found", "shot not found", "first frame image not found", "last frame image not found":
 			response.Err(w, http.StatusNotFound, "not_found", err.Error())

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"inspoflow/internal/httpapi/middleware"
@@ -15,6 +16,7 @@ import (
 
 type projectServiceStub struct {
 	listFn func(ctx context.Context, userID string, query *string, limit *int32, offset *int32) ([]service.Project, error)
+	parseFn func(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (service.ParseJob, error)
 }
 
 func (s *projectServiceStub) List(ctx context.Context, userID string, query *string, limit *int32, offset *int32) ([]service.Project, error) {
@@ -57,7 +59,10 @@ func (s *projectServiceStub) DeleteTeamMember(ctx context.Context, userID string
 }
 
 func (s *projectServiceStub) ParseScript(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (service.ParseJob, error) {
-	panic("not implemented")
+	if s.parseFn == nil {
+		return service.ParseJob{}, nil
+	}
+	return s.parseFn(ctx, userID, projectID, scriptURL, episodeNo, title, styleCode)
 }
 
 func (s *projectServiceStub) ListParseJobs(ctx context.Context, userID string, projectID string, limit *int32, offset *int32) ([]service.ParseJob, error) {
@@ -99,5 +104,35 @@ func TestProjectsList_ReturnsUnderlyingErrorMessage(t *testing.T) {
 	}
 	if env.Message != "db exploded" {
 		t.Fatalf("message=%q, want %q", env.Message, "db exploded")
+	}
+}
+
+func TestProjectsParse_InsufficientCredits_ReturnsCode4(t *testing.T) {
+	svc := &projectServiceStub{
+		parseFn: func(ctx context.Context, userID string, projectID string, scriptURL string, episodeNo int32, title *string, styleCode string) (service.ParseJob, error) {
+			return service.ParseJob{}, &service.InsufficientCreditsError{Need: 10, Balance: 0}
+		},
+	}
+	h := NewProjectHandler(svc)
+
+	body := `[{"url":"https://example.com/script.txt","episode_no":1,"style_code":"anime"}]`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/parse", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+	req.SetPathValue("projectId", "p1")
+
+	rr := httptest.NewRecorder()
+	h.Parse(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+	}
+
+	var env response.Envelope[any]
+	if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if env.Code != response.CodeInsufficientCredits {
+		t.Fatalf("code=%d, want %d", env.Code, response.CodeInsufficientCredits)
 	}
 }

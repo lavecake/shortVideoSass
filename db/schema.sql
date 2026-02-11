@@ -462,12 +462,27 @@ CREATE INDEX IF NOT EXISTS project_source_files_project_created_idx
 CREATE TABLE IF NOT EXISTS project_parse_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  charged_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  charged_credits int,
   status job_status NOT NULL DEFAULT 'queued',
   created_at timestamptz NOT NULL DEFAULT now(),
   started_at timestamptz,
   finished_at timestamptz,
   error_message text
 );
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'project_parse_jobs_charged_credits_nonneg_chk'
+  ) THEN
+    ALTER TABLE project_parse_jobs
+      ADD CONSTRAINT project_parse_jobs_charged_credits_nonneg_chk
+      CHECK (charged_credits IS NULL OR charged_credits >= 0);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS project_parse_jobs_project_created_idx
   ON project_parse_jobs (project_id, created_at DESC);
@@ -699,6 +714,120 @@ CREATE INDEX IF NOT EXISTS shot_video_jobs_shot_created_idx
 CREATE INDEX IF NOT EXISTS shot_video_jobs_status_created_idx
   ON shot_video_jobs (status, created_at ASC)
   WHERE status = 'queued'::job_status;
+
+-- Credits refund trigger on job failure.
+--
+-- When a job transitions to (failed|canceled), refund the credits previously charged
+-- at enqueue time (if any).
+--
+-- This relies on the spend ledger idempotency_key format:
+--   spend:<spend_type_code>:<job_id>
+-- and creates a refund ledger record:
+--   refund:<spend_type_code>:<job_id>
+--
+-- The refund is recorded as kind='adjust' (spend_type_code must be NULL).
+CREATE OR REPLACE FUNCTION refund_credits_on_job_failed() RETURNS trigger AS $$
+DECLARE
+  v_spend_type_code text;
+  v_feature_name text;
+  v_spend_key text;
+  v_refund_key text;
+  v_user_id uuid;
+  v_amount int;
+  v_memo text;
+BEGIN
+  -- Only refund on status transition to failed/canceled.
+  IF (OLD.status IS NOT DISTINCT FROM NEW.status) THEN
+    RETURN NEW;
+  END IF;
+  IF (NEW.status NOT IN ('failed'::job_status, 'canceled'::job_status)) THEN
+    RETURN NEW;
+  END IF;
+  IF (OLD.status IN ('failed'::job_status, 'canceled'::job_status)) THEN
+    RETURN NEW;
+  END IF;
+
+  v_spend_type_code := TG_ARGV[0];
+  v_feature_name := TG_ARGV[1];
+  v_spend_key := format('spend:%s:%s', v_spend_type_code, NEW.id);
+  v_refund_key := format('refund:%s:%s', v_spend_type_code, NEW.id);
+
+  -- Look up the original spend record.
+  SELECT cl.user_id, -cl.delta_credits
+  INTO v_user_id, v_amount
+  FROM credit_ledger cl
+  WHERE cl.kind = 'spend'
+    AND cl.idempotency_key = v_spend_key
+  LIMIT 1;
+
+  IF v_user_id IS NULL OR v_amount IS NULL OR v_amount <= 0 THEN
+    RETURN NEW;
+  END IF;
+
+  v_memo := format('%s失败退款：返还%s积分', v_feature_name, v_amount);
+
+  WITH ins AS (
+    INSERT INTO credit_ledger (user_id, kind, delta_credits, idempotency_key, memo, metadata)
+    VALUES (
+      v_user_id,
+      'adjust',
+      v_amount,
+      v_refund_key,
+      v_memo,
+      jsonb_build_object(
+        'job_table', TG_TABLE_NAME,
+        'job_id', NEW.id::text,
+        'spend_type_code', v_spend_type_code,
+        'spend_idempotency_key', v_spend_key,
+        'job_status', NEW.status::text
+      )
+    )
+    ON CONFLICT (idempotency_key) DO NOTHING
+    RETURNING 1
+  )
+  UPDATE users
+  SET credits_balance = credits_balance + v_amount
+  WHERE id = v_user_id AND EXISTS (SELECT 1 FROM ins);
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger
+    WHERE tgname = 'setting_generation_jobs_refund_on_failed'
+  ) THEN
+    CREATE TRIGGER setting_generation_jobs_refund_on_failed
+    AFTER UPDATE OF status ON setting_generation_jobs
+    FOR EACH ROW
+    EXECUTE FUNCTION refund_credits_on_job_failed('setting_generation_job', '设定图片生成');
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger
+    WHERE tgname = 'shot_image_jobs_refund_on_failed'
+  ) THEN
+    CREATE TRIGGER shot_image_jobs_refund_on_failed
+    AFTER UPDATE OF status ON shot_image_jobs
+    FOR EACH ROW
+    EXECUTE FUNCTION refund_credits_on_job_failed('shot_image_job', '分镜图片生成');
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger
+    WHERE tgname = 'shot_video_jobs_refund_on_failed'
+  ) THEN
+    CREATE TRIGGER shot_video_jobs_refund_on_failed
+    AFTER UPDATE OF status ON shot_video_jobs
+    FOR EACH ROW
+    EXECUTE FUNCTION refund_credits_on_job_failed('shot_video_job', '分镜视频生成');
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS shot_videos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1114,8 +1243,83 @@ ALTER TABLE project_parse_jobs
   ADD COLUMN IF NOT EXISTS script_url text,
   ADD COLUMN IF NOT EXISTS episode_id uuid,
   ADD COLUMN IF NOT EXISTS style_code text,
-  ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS charged_user_id uuid,
+  ADD COLUMN IF NOT EXISTS charged_credits int;
 
 COMMENT ON COLUMN project_parse_jobs.script_url IS 'Script file URL';
 COMMENT ON COLUMN project_parse_jobs.episode_id IS 'Target Episode ID';
 COMMENT ON COLUMN project_parse_jobs.style_code IS 'Style code (e.g. anime)';
+COMMENT ON COLUMN project_parse_jobs.charged_user_id IS 'Which user paid credits for this job (optional).';
+COMMENT ON COLUMN project_parse_jobs.charged_credits IS 'How many credits were charged for this job (optional).';
+
+-- Auto-refund parse job credits on status transition to failed/canceled.
+CREATE OR REPLACE FUNCTION refund_project_parse_job_credits()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_idempotency_key text;
+  v_memo text;
+BEGIN
+  IF TG_OP <> 'UPDATE' THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status IS NULL OR OLD.status IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status = OLD.status THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status NOT IN ('failed', 'canceled') THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.charged_user_id IS NULL OR NEW.charged_credits IS NULL OR NEW.charged_credits <= 0 THEN
+    RETURN NEW;
+  END IF;
+
+  v_idempotency_key := 'refund:parse_job:' || NEW.id::text;
+  v_memo := 'Refund parse job: ' || NEW.charged_credits::text || ' credits';
+
+  WITH ins AS (
+    INSERT INTO credit_ledger (user_id, kind, delta_credits, idempotency_key, memo, metadata)
+    VALUES (
+      NEW.charged_user_id,
+      'adjust',
+      NEW.charged_credits,
+      v_idempotency_key,
+      v_memo,
+      jsonb_build_object(
+        'parse_job_id', NEW.id::text,
+        'reason', NEW.status::text
+      )
+    )
+    ON CONFLICT (idempotency_key) DO NOTHING
+    RETURNING 1
+  )
+  UPDATE users
+  SET credits_balance = credits_balance + NEW.charged_credits
+  WHERE id = NEW.charged_user_id
+    AND EXISTS (SELECT 1 FROM ins);
+
+  RETURN NEW;
+END;
+$$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger
+    WHERE tgname = 'trg_project_parse_jobs_refund'
+  ) THEN
+    CREATE TRIGGER trg_project_parse_jobs_refund
+    AFTER UPDATE OF status ON project_parse_jobs
+    FOR EACH ROW
+    EXECUTE FUNCTION refund_project_parse_job_credits();
+  END IF;
+END $$;

@@ -319,6 +319,8 @@ SELECT
   coalesce(j.job_script_url, ''),
   coalesce(j.job_episode_id, ''),
   coalesce(j.job_style_code, ''),
+  coalesce(j.job_charged_user_id, ''),
+  j.job_charged_credits,
   coalesce(j.job_status, ''),
   j.job_error_message,
   j.job_created_at,
@@ -333,6 +335,8 @@ LEFT JOIN LATERAL (
     j.script_url AS job_script_url,
     j.episode_id::text AS job_episode_id,
     j.style_code AS job_style_code,
+    coalesce(j.charged_user_id::text, '') AS job_charged_user_id,
+    j.charged_credits AS job_charged_credits,
     j.status::text AS job_status,
     j.error_message AS job_error_message,
     j.created_at AS job_created_at,
@@ -375,6 +379,8 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 		var jobScriptURL string
 		var jobEpisodeID string
 		var jobStyleCode string
+		var jobChargedUserID string
+		var jobChargedCredits *int
 		var jobStatus string
 		var jobErrorMessage *string
 		var jobCreatedAt *time.Time
@@ -392,6 +398,8 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 			&jobScriptURL,
 			&jobEpisodeID,
 			&jobStyleCode,
+			&jobChargedUserID,
+			&jobChargedCredits,
 			&jobStatus,
 			&jobErrorMessage,
 			&jobCreatedAt,
@@ -403,12 +411,18 @@ ORDER BY e.episode_no ASC, e.created_at ASC
 		}
 		e.CreatedAt = createdAt
 		if jobID != nil && jobCreatedAt != nil {
+			var chargedUserID *string
+			if strings.TrimSpace(jobChargedUserID) != "" {
+				chargedUserID = &jobChargedUserID
+			}
 			e.LatestParseJob = &service.ParseJob{
 				ID:           *jobID,
 				ProjectID:    jobProjectID,
 				ScriptURL:    jobScriptURL,
 				EpisodeID:    jobEpisodeID,
 				StyleCode:    jobStyleCode,
+				ChargedUserID: chargedUserID,
+				ChargedCredits: jobChargedCredits,
 				Status:       jobStatus,
 				ErrorMessage: jobErrorMessage,
 				CreatedAt:    *jobCreatedAt,

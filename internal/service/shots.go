@@ -28,8 +28,8 @@ type Shot struct {
 }
 
 type ShotRepo interface {
-	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
-	CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string) (int64, bool, bool, error)
+	ListByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]Shot, bool, bool, error)
+	CountByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, query *string) (int64, bool, bool, error)
 	CreateByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, description *string, duration *float64, promptVideo, promptFirstFrame, promptLastFrame *string) (Shot, bool, bool, error)
 	ReorderByEpisode(ctx context.Context, requesterUserID string, projectID string, episodeID string, shotIDs []string) (projectOK bool, episodeOK bool, err error)
 	GetDetail(ctx context.Context, requesterUserID string, projectID string, shotID string) (ShotDetail, bool, bool, error)
@@ -56,7 +56,9 @@ type ShotRepo interface {
 	ListActiveVideoJobsByShotID(ctx context.Context, requesterUserID string, projectID string, shotID string, limit *int32) ([]ShotVideoJob, bool, bool, error)
 	ListImagesByJobID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) ([]ShotImage, bool, bool, error)
 	CreateImageJob(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage) (ShotImageJob, bool, bool, error)
+	CreateImageJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, modelID string, promptOriginal string, promptPolished *string, outputCount int32, params json.RawMessage, creditsCost int) (ShotImageJob, bool, bool, error)
 	CreateVideoJob(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage) (ShotVideoJob, bool, bool, bool, bool, error)
+	CreateVideoJobCharged(ctx context.Context, requesterUserID string, projectID string, shotID string, mode string, modelID string, durationSeconds *int32, firstFrameImageID *string, lastFrameImageID *string, params json.RawMessage, creditsCost int) (ShotVideoJob, bool, bool, bool, bool, error)
 	GetImageJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotImageJob, bool, bool, bool, error)
 	GetVideoJobByID(ctx context.Context, requesterUserID string, projectID string, shotID string, jobID string) (ShotVideoJob, bool, bool, bool, error)
 	DeleteImage(ctx context.Context, requesterUserID string, projectID string, shotID string, shotImageID string) (projectOK bool, shotOK bool, imageOK bool, err error)
@@ -66,11 +68,22 @@ type ShotRepo interface {
 }
 
 type ShotService struct {
-	repo ShotRepo
+	repo                ShotRepo
+	imageJobCreditsCost int
+	videoJobCreditsCost int
 }
 
-func NewShotService(repo ShotRepo) *ShotService {
-	return &ShotService{repo: repo}
+type ShotCreditsConfig struct {
+	ImageJobCreditsCost int
+	VideoJobCreditsCost int
+}
+
+func NewShotService(repo ShotRepo, credits ShotCreditsConfig) *ShotService {
+	return &ShotService{
+		repo:                repo,
+		imageJobCreditsCost: credits.ImageJobCreditsCost,
+		videoJobCreditsCost: credits.VideoJobCreditsCost,
+	}
 }
 
 type ShotDetail struct {
@@ -157,7 +170,7 @@ type ShotVideoJob struct {
 	CreatedAt         time.Time
 }
 
-func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]Shot, error) {
+func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]Shot, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errors.New("project_id is required")
@@ -165,6 +178,17 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	episodeID = strings.TrimSpace(episodeID)
 	if episodeID == "" {
 		return nil, errors.New("episode_id is required")
+	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return nil, errors.New("query must be <= 100 characters")
+			}
+			query = &q
+		}
 	}
 	if limit != nil && *limit > 20 {
 		return nil, errors.New("limit must be <= 20")
@@ -176,7 +200,7 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 		return nil, errors.New("offset must be >= 0")
 	}
 
-	items, projectOK, episodeOK, err := s.repo.ListByEpisode(ctx, userID, projectID, episodeID, limit, offset)
+	items, projectOK, episodeOK, err := s.repo.ListByEpisode(ctx, userID, projectID, episodeID, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +225,7 @@ func (s *ShotService) ListByEpisode(ctx context.Context, userID string, projectI
 	return items, nil
 }
 
-func (s *ShotService) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+func (s *ShotService) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return 0, errors.New("project_id is required")
@@ -210,8 +234,19 @@ func (s *ShotService) CountByEpisode(ctx context.Context, userID string, project
 	if episodeID == "" {
 		return 0, errors.New("episode_id is required")
 	}
+	if query != nil {
+		q := strings.TrimSpace(*query)
+		if q == "" {
+			query = nil
+		} else {
+			if len([]rune(q)) > 100 {
+				return 0, errors.New("query must be <= 100 characters")
+			}
+			query = &q
+		}
+	}
 
-	total, projectOK, episodeOK, err := s.repo.CountByEpisode(ctx, userID, projectID, episodeID)
+	total, projectOK, episodeOK, err := s.repo.CountByEpisode(ctx, userID, projectID, episodeID, query)
 	if err != nil {
 		return 0, err
 	}
@@ -1176,7 +1211,17 @@ func (s *ShotService) CreateImageJob(ctx context.Context, userID string, project
 		return ShotImageJob{}, errors.New("output_count must be > 0")
 	}
 
-	job, projectOK, shotOK, err := s.repo.CreateImageJob(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params)
+	var (
+		job       ShotImageJob
+		projectOK bool
+		shotOK    bool
+		err       error
+	)
+	if s.imageJobCreditsCost > 0 {
+		job, projectOK, shotOK, err = s.repo.CreateImageJobCharged(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params, s.imageJobCreditsCost)
+	} else {
+		job, projectOK, shotOK, err = s.repo.CreateImageJob(ctx, userID, projectID, shotID, modelID, promptOriginal, promptPolished, oc, params)
+	}
 	if err != nil {
 		return ShotImageJob{}, err
 	}
@@ -1264,7 +1309,19 @@ func (s *ShotService) CreateVideoJob(ctx context.Context, userID string, project
 		}
 	}
 
-	job, projectOK, shotOK, firstOK, lastOK, err := s.repo.CreateVideoJob(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params)
+	var (
+		job       ShotVideoJob
+		projectOK bool
+		shotOK    bool
+		firstOK   bool
+		lastOK    bool
+		err       error
+	)
+	if s.videoJobCreditsCost > 0 {
+		job, projectOK, shotOK, firstOK, lastOK, err = s.repo.CreateVideoJobCharged(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params, s.videoJobCreditsCost)
+	} else {
+		job, projectOK, shotOK, firstOK, lastOK, err = s.repo.CreateVideoJob(ctx, userID, projectID, shotID, mode, modelID, durationSeconds, firstFrameImageID, lastFrameImageID, params)
+	}
 	if err != nil {
 		return ShotVideoJob{}, err
 	}

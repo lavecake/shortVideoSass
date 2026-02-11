@@ -26,6 +26,26 @@ type Config struct {
 	PublicURL   string
 	DatabaseURL string
 
+	// Credits charged per parse job (script parsing enqueue).
+	//
+	// 0 means no charge.
+	ParseJobCreditsCost int
+
+	// Credits charged per setting generation job enqueue.
+	//
+	// 0 means no charge.
+	SettingGenerationJobCreditsCost int
+
+	// Credits charged per shot image generation job enqueue.
+	//
+	// 0 means no charge.
+	ShotImageJobCreditsCost int
+
+	// Credits charged per shot video generation job enqueue.
+	//
+	// 0 means no charge.
+	ShotVideoJobCreditsCost int
+
 	JWTSecret string
 	JWTIssuer string
 	JWTTTL    time.Duration
@@ -64,13 +84,17 @@ func FromEnv() Config {
 	fullPublicURL := fmt.Sprintf("%s%s", strings.TrimSuffix(publicURL, "/"), httpAddr)
 
 	return Config{
-		HTTPAddr:    httpAddr,
-		PublicURL:   fullPublicURL, // http://host.docker.internal:8080 http://localhost:8080
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		JWTSecret:   os.Getenv("JWT_SECRET"),
-		JWTIssuer:   getenv("JWT_ISSUER", "inspoflow"),
-		JWTTTL:      time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,
-		AutoMigrate: getenvBool("AUTO_MIGRATE", false),
+		HTTPAddr:                        httpAddr,
+		PublicURL:                       fullPublicURL, // http://host.docker.internal:8080 http://localhost:8080
+		DatabaseURL:                     os.Getenv("DATABASE_URL"),
+		ParseJobCreditsCost:             getenvInt("PARSE_JOB_CREDITS_COST", 0),
+		SettingGenerationJobCreditsCost: getenvInt("SETTING_GENERATION_JOB_CREDITS_COST", 0),
+		ShotImageJobCreditsCost:         getenvInt("SHOT_IMAGE_JOB_CREDITS_COST", 0),
+		ShotVideoJobCreditsCost:         getenvInt("SHOT_VIDEO_JOB_CREDITS_COST", 0),
+		JWTSecret:                       os.Getenv("JWT_SECRET"),
+		JWTIssuer:                       getenv("JWT_ISSUER", "inspoflow"),
+		JWTTTL:                          time.Duration(getenvInt("JWT_TTL_SECONDS", 7*24*3600)) * time.Second,
+		AutoMigrate:                     getenvBool("AUTO_MIGRATE", false),
 		Log: LogConfig{
 			Level:     getenv("LOG_LEVEL", "info"),
 			Format:    getenv("LOG_FORMAT", "text"),

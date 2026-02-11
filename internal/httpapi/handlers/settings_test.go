@@ -573,4 +573,41 @@ func TestDeleteSettingImage(t *testing.T) {
 			t.Fatalf("data.ok=%v, want true", env.Data["ok"])
 		}
 	})
+
+	t.Run("selected_image_not_allowed", func(t *testing.T) {
+		called := false
+		svc := &settingServiceStub{
+			deleteImageFn: func(ctx context.Context, userID string, projectID string, settingID string, settingImageID string) error {
+				called = true
+				return service.ErrDeleteSelectedSettingImageNotAllowed
+			},
+		}
+		h := NewSettingHandler(svc)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/projects/p1/settings/s1/images/img1", nil)
+		req.SetPathValue("projectId", "p1")
+		req.SetPathValue("settingId", "s1")
+		req.SetPathValue("imageId", "img1")
+		req = req.WithContext(middleware.WithUserID(req.Context(), "u1"))
+
+		rr := httptest.NewRecorder()
+		h.DeleteImage(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status=%d, want %d", rr.Code, http.StatusOK)
+		}
+		if !called {
+			t.Fatalf("service DeleteImage not called")
+		}
+		var env response.Envelope[any]
+		if err := json.NewDecoder(rr.Body).Decode(&env); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if env.Code != response.CodeNotAllowed {
+			t.Fatalf("code=%d, want %d (not allowed)", env.Code, response.CodeNotAllowed)
+		}
+		if env.Message != service.ErrDeleteSelectedSettingImageNotAllowed.Error() {
+			t.Fatalf("message=%q, want %q", env.Message, service.ErrDeleteSelectedSettingImageNotAllowed.Error())
+		}
+	})
 }

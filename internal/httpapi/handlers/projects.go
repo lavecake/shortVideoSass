@@ -390,6 +390,11 @@ func (h *ProjectHandler) Parse(w http.ResponseWriter, r *http.Request) {
 	for i, item := range req {
 		job, err := h.svc.ParseScript(r.Context(), userID, projectID, item.URL, item.EpisodeNo, item.Title, item.StyleCode)
 		if err != nil {
+			var icErr *service.InsufficientCreditsError
+			if errors.As(err, &icErr) {
+				response.Err(w, http.StatusBadRequest, "insufficient_credits", "insufficient credits")
+				return
+			}
 			response.Err(w, http.StatusInternalServerError, "internal_error", fmt.Sprintf("index %d: %v", i, err))
 			return
 		}

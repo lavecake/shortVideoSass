@@ -35,6 +35,8 @@ type ParseJob struct {
 	ScriptURL    string
 	EpisodeID    string
 	StyleCode    string
+	ChargedUserID *string
+	ChargedCredits *int
 	Status       string
 	ErrorMessage *string
 	CreatedAt    time.Time
@@ -55,6 +57,7 @@ type ProjectRepo interface {
 	DeleteTeamMember(ctx context.Context, requesterUserID string, projectID string, memberUserID string) (bool, bool, error)
 
 	CreateParseJob(ctx context.Context, projectID, scriptURL string, episodeID string, styleCode string) (ParseJob, error)
+	CreateParseJobCharged(ctx context.Context, requesterUserID string, projectID string, scriptURL string, episodeID string, styleCode string, creditsCost int) (ParseJob, error)
 	ListParseJobsByProject(ctx context.Context, requesterUserID string, projectID string, limit *int32, offset *int32) (items []ParseJob, ok bool, err error)
 	CountParseJobsByProject(ctx context.Context, requesterUserID string, projectID string) (total int64, ok bool, err error)
 	GetParseJobByID(ctx context.Context, requesterUserID string, projectID string, jobID string) (item ParseJob, projectOK bool, jobOK bool, err error)
@@ -66,14 +69,17 @@ type ProjectService struct {
 	settingRepo SettingRepo
 	episodeRepo EpisodeRepo
 	shotRepo    ShotRepo
+
+	parseJobCreditsCost int
 }
 
-func NewProjectService(repo ProjectRepo, settingRepo SettingRepo, episodeRepo EpisodeRepo, shotRepo ShotRepo) *ProjectService {
+func NewProjectService(repo ProjectRepo, settingRepo SettingRepo, episodeRepo EpisodeRepo, shotRepo ShotRepo, parseJobCreditsCost int) *ProjectService {
 	return &ProjectService{
 		repo:        repo,
 		settingRepo: settingRepo,
 		episodeRepo: episodeRepo,
 		shotRepo:    shotRepo,
+		parseJobCreditsCost: parseJobCreditsCost,
 	}
 }
 
@@ -408,7 +414,12 @@ func (s *ProjectService) ParseScript(ctx context.Context, userID string, project
 	}
 
 	// 1. Create Parse Job
-	job, err := s.repo.CreateParseJob(ctx, projectID, scriptURL, episodeID, styleCode)
+	var job ParseJob
+	if s.parseJobCreditsCost > 0 {
+		job, err = s.repo.CreateParseJobCharged(ctx, userID, projectID, scriptURL, episodeID, styleCode, s.parseJobCreditsCost)
+	} else {
+		job, err = s.repo.CreateParseJob(ctx, projectID, scriptURL, episodeID, styleCode)
+	}
 	if err != nil {
 		slog.Error("parse script failed", "stage", "create_job", "project_id", projectID, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return ParseJob{}, fmt.Errorf("create job: %w", err)

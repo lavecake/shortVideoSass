@@ -14,7 +14,7 @@ import (
 )
 
 type shotServiceStub struct {
-	listByEpisodeFn       func(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error)
+	listByEpisodeFn       func(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, error)
 	listAdoptedFn         func(ctx context.Context, userID string, projectID string, query *string, limit *int32, offset *int32) ([]service.AdoptedShotVideo, error)
 	countAdoptedFn        func(ctx context.Context, userID string, projectID string, query *string) (int64, error)
 	getDetailFn           func(ctx context.Context, userID string, projectID string, shotID string) (service.ShotDetail, error)
@@ -30,21 +30,21 @@ type shotServiceStub struct {
 	getImageJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotImageJob, error)
 	getVideoJobFn         func(ctx context.Context, userID string, projectID string, shotID string, jobID string) (service.ShotVideoJob, error)
 	listImagesByJobFn     func(ctx context.Context, userID string, projectID string, shotID string, jobID string) ([]service.ShotImage, error)
-	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string) (int64, error)
+	countByEpisodeFn      func(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error)
 	deleteVideoFn         func(ctx context.Context, userID string, projectID string, shotID string, shotVideoID string) error
 }
 
-func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, limit *int32, offset *int32) ([]service.Shot, error) {
+func (s *shotServiceStub) ListByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string, limit *int32, offset *int32) ([]service.Shot, error) {
 	if s.listByEpisodeFn == nil {
 		return nil, nil
 	}
-	return s.listByEpisodeFn(ctx, userID, projectID, episodeID, limit, offset)
+	return s.listByEpisodeFn(ctx, userID, projectID, episodeID, query, limit, offset)
 }
-func (s *shotServiceStub) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string) (int64, error) {
+func (s *shotServiceStub) CountByEpisode(ctx context.Context, userID string, projectID string, episodeID string, query *string) (int64, error) {
 	if s.countByEpisodeFn == nil {
 		return 0, nil
 	}
-	return s.countByEpisodeFn(ctx, userID, projectID, episodeID)
+	return s.countByEpisodeFn(ctx, userID, projectID, episodeID, query)
 }
 func (s *shotServiceStub) CreateByEpisode(ctx context.Context, userID string, projectID string, episodeID string, description *string) (service.Shot, error) {
 	panic("not implemented")

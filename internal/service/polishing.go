@@ -71,6 +71,46 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.Transport.RoundTrip(req)
 }
 
+func stripMarkdownCodeFence(v string) string {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(v, "```") {
+		return v
+	}
+	lines := strings.Split(v, "\n")
+	if len(lines) < 2 {
+		return v
+	}
+	if !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
+		return v
+	}
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if !strings.HasPrefix(last, "```") {
+		return v
+	}
+
+	inner := strings.Join(lines[1:len(lines)-1], "\n")
+	return strings.TrimSpace(inner)
+}
+
+func unmarshalAIContent(content string, result any) error {
+	c := stripMarkdownCodeFence(content)
+	if err := json.Unmarshal([]byte(c), result); err == nil {
+		return nil
+	}
+
+	// Some OpenAI-compatible gateways/models may still return a JSON array like:
+	//   [{"video_prompt":"..."}]
+	// Even though we requested a JSON object.
+	var arr []json.RawMessage
+	if err := json.Unmarshal([]byte(c), &arr); err != nil {
+		return err
+	}
+	if len(arr) == 0 {
+		return fmt.Errorf("ai returned empty json array")
+	}
+	return json.Unmarshal(arr[0], result)
+}
+
 // callAI 通用内部调用逻辑
 func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent string, result interface{}) error {
 	start := time.Now()
@@ -101,7 +141,7 @@ func (p *PolishingService) callAI(ctx context.Context, systemPrompt, userContent
 		return fmt.Errorf("no choices returned from AI")
 	}
 
-	if err := json.Unmarshal([]byte(resp.Choices[0].Message.Content), result); err != nil {
+	if err := unmarshalAIContent(resp.Choices[0].Message.Content, result); err != nil {
 		slog.Error("aigc json unmarshal failed", "request_id", requestID, "model", p.model, "base_url", p.baseURL, "err", err, "took_ms", time.Since(start).Milliseconds())
 		return err
 	}
